@@ -183,6 +183,14 @@ export function playersRouter({
         logRefusal(res, "storage", { usedMb: await guards.storage.usedMb(), limitMb: guards.storage.limitMb });
         return sendFriendly(res, 503, "storage_full");
       };
+      // The backstop on the whole database (lib/storage.ts). The gate above is about the player
+      // data only: the position statistics and opening names have their own budget and never
+      // make a player "full". No eviction is tried here: with the player data under its own
+      // gate, deleting players is not what would bring the total down.
+      if (newPlayer && (await guards.storage.totalFull())) {
+        logRefusal(res, "storage", { reason: "total", ...(await guards.storage.sizes()), totalLimitMb: guards.storage.totalLimitMb });
+        return sendFriendly(res, 503, "storage_full");
+      }
       if (needRoom && !guards.evictor) return refuseFull();
       // Served by the { status, runAfter } index (status prefix).
       const queued = await Job.countDocuments({ status: "queued", type: "import" });

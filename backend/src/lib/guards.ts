@@ -44,6 +44,8 @@ type GuardEnv = Pick<
   | "NEW_PLAYERS_PER_DAY"
   | "IMPORT_QUEUE_MAX"
   | "STORAGE_NEW_PLAYER_LIMIT_MB"
+  | "REFERENCE_DATA_LIMIT_MB"
+  | "STORAGE_TOTAL_LIMIT_MB"
   | "STORAGE_EVICT_TO_MB"
   | "demoPlayers"
 >;
@@ -51,7 +53,11 @@ type GuardEnv = Pick<
 export function guardsFromEnv(env: GuardEnv): Guards {
   // config/env.ts refuses to start in production without a salt; locally a random one is fine.
   if (!env.IP_HASH_SALT) logger.warn("ip_salt_missing", { detail: "IP_HASH_SALT is not set: using a random salt for this process (development only)" });
-  const storage = createStorageGate({ limitMb: env.STORAGE_NEW_PLAYER_LIMIT_MB });
+  const storage = createStorageGate({
+    limitMb: env.STORAGE_NEW_PLAYER_LIMIT_MB,
+    referenceLimitMb: env.REFERENCE_DATA_LIMIT_MB,
+    totalLimitMb: env.STORAGE_TOTAL_LIMIT_MB,
+  });
   return {
     visitorKey: createVisitorKey(env.IP_HASH_SALT || randomSalt()),
     limits: {

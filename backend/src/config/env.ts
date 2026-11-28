@@ -152,6 +152,12 @@ const envSchema = z.object({
   // Storage: no NEW player is imported once the database's dataSize + indexSize (what Atlas M0's
   // 512 MB counts) reaches this. Players already stored can still refresh.
   STORAGE_NEW_PLAYER_LIMIT_MB: z.coerce.number().positive().default(120),
+  // Stage 4: that limit is about the PLAYER data only (lib/storage.ts). The reference data
+  // (position statistics, opening names) has its own budget, which the import script enforces
+  // and the API only shows; and no new player is imported once the WHOLE database reaches the
+  // total limit (Atlas M0 stops writes at 512 MB).
+  REFERENCE_DATA_LIMIT_MB: z.coerce.number().positive().default(300),
+  STORAGE_TOTAL_LIMIT_MB: z.coerce.number().positive().max(512).default(490),
   // When that limit is reached and a new player arrives, the least recently viewed players are
   // evicted (lib/eviction.ts): just enough to let the import through, then in the background
   // down to this many MB.

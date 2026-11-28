@@ -1,6 +1,6 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { clearDb, startTestDb } from "../../scripts/testDb.js";
 import { AgentRun } from "../db/models/agentRun.js";
 import { Job } from "../db/models/job.js";
@@ -22,6 +22,7 @@ const limits: StatusLimits = {
   askMinRequests: 10,
   reportMinRequests: 16,
   storageGateMb: 120,
+  referenceBudgetMb: 300,
   atlasMb: 512,
   importsPerHour: 5,
   importsPerDay: 15,
@@ -93,6 +94,23 @@ test("collectDbStatus: budget, queue, failures, runs and visitors at their cap, 
   ]);
   assert.equal(s.newPlayersToday, 3);
   assert.ok(s.storage && s.storage.usedMb >= 0, "dbStats read");
+  assert.equal(s.storage.referenceMb, 0, "no reference collections yet");
+  assert.equal(s.storage.playersMb, s.storage.usedMb, "so everything is player data");
+});
+
+test("collectDbStatus: the position statistics are reference data, the rest is the player data", async () => {
+  const positions = mongoose.connection.db!.collection<{ _id: string; pad: string }>("positionStats");
+  await positions.insertMany(Array.from({ length: 30 }, (_, i) => ({ _id: `fen${i}|1`, pad: "p".repeat(104_858) }))); // ~3 MB
+  await Job.create({ type: "import", key: "k", status: "queued", runAfter: AT, payload: { pad: "j".repeat(1_048_576) } }); // ~1 MB of player data
+  try {
+    const s = (await collectDbStatus(limits, AT)).storage!;
+    assert.ok(s.referenceMb! >= 3 && s.referenceMb! < 3.5, `reference ${s.referenceMb}`);
+    assert.ok(s.playersMb! >= 1 && s.playersMb! < 1.5, `players ${s.playersMb}`);
+    assert.ok(Math.abs(s.playersMb! + s.referenceMb! - s.usedMb) <= 0.1, "the two parts are the total");
+    assert.equal(s.collections?.[0]?.name, "positionStats", "and it is listed among the biggest collections");
+  } finally {
+    await positions.drop();
+  }
 });
 
 function HOURS(n: number) {
@@ -124,7 +142,7 @@ function fakeFetch(routes: Record<string, unknown | Error>) {
 
 test("fetchLive: health, then GET /report per demo player, and nothing else", async () => {
   const { impl, calls } = fakeFetch({
-    "https://api.example/api/health": { ok: true, db: true, queueDepth: 0, version: "0.1.0", commit: "84ab56e", storageMb: 61.2, storageLimitMb: 120 },
+    "https://api.example/api/health": { ok: true, db: true, queueDepth: 0, version: "0.1.0", commit: "84ab56e", storageMb: 61.2, storageLimitMb: 120, referenceMb: 288.4, referenceLimitMb: 300, totalMb: 349.6, atlasLimitMb: 512 },
     "https://api.example/api/players/lichess/drnykterstein/report": {
       ai: { enabled: true, budgetLeft: 350, canStart: true },
       ask: { suggestions: [{ question: "a", answered: true }, { question: "b", answered: false }] },
@@ -133,6 +151,7 @@ test("fetchLive: health, then GET /report per demo player, and nothing else", as
   const live = await fetchLive("https://api.example/", ["lichess:drnykterstein"], impl);
   assert.deepEqual(calls, ["https://api.example/api/health", "https://api.example/api/players/lichess/drnykterstein/report"]);
   assert.equal(live.health?.commit, "84ab56e");
+  assert.deepEqual([live.health?.storageMb, live.health?.referenceMb, live.health?.totalMb], [61.2, 288.4, 349.6]);
   assert.deepEqual(live.demo, [{ player: "lichess:drnykterstein", ai: { enabled: true, budgetLeft: 350, canStart: true }, unanswered: ["b"], error: null }]);
 });
 
@@ -142,6 +161,7 @@ test("fetchLive: an unreachable API stops at health; an old deploy has no commit
   assert.deepEqual(down.demo, []);
   const old = await fetchLive("https://api.example", [], fakeFetch({ "https://api.example/api/health": { ok: true, db: true, version: "0.1.0" } }).impl);
   assert.equal(old.health?.commit, null);
+  assert.deepEqual([old.health?.referenceMb, old.health?.totalMb], [null, null], "a deploy from before the split");
 });
 
 // ---- formatStatus -------------------------------------------------------------------------
@@ -149,7 +169,7 @@ test("fetchLive: an unreachable API stops at health; an old deploy has no commit
 const base: DbStatus = {
   at: AT,
   ai: { day: DAY, used: 37, scriptedUsed: 0, resetsInMs: HOURS(12) },
-  storage: { usedMb: 61.2, collections: [{ name: "games", mb: 40.1 }] },
+  storage: { usedMb: 342.2, playersMb: 61.2, referenceMb: 281, collections: [{ name: "positionStats", mb: 280.5 }, { name: "games", mb: 40.1 }] },
   queue: { active: [{ type: "import", queued: 0, running: 0 }], oldestQueuedMs: null, expiredLeases: 0, failed24h: [] },
   runs24h: [{ kind: "ask", status: "done", count: 3 }],
   capped: [{ guard: "questions / hour", visitors: 0 }],
@@ -157,7 +177,7 @@ const base: DbStatus = {
 };
 const liveOk: LiveStatus = {
   base: "https://api.example",
-  health: { ok: true, db: true, version: "0.1.0", commit: "84ab56e", queueDepth: 0, storageMb: 61.2, storageLimitMb: 120 },
+  health: { ok: true, db: true, version: "0.1.0", commit: "84ab56e", queueDepth: 0, storageMb: 61.2, storageLimitMb: 120, referenceMb: 288.4, totalMb: 349.6 },
   healthMs: 1200,
   error: null,
   demo: [{ player: "lichess:drnykterstein", ai: { enabled: true, budgetLeft: 363, canStart: true }, unanswered: [], error: null }],
@@ -168,7 +188,11 @@ test("formatStatus: all well → the figures and 'Nothing needs attention'", () 
   assert.match(text, /used 37 of 400 \(local \.env limit\) · 363 left/);
   assert.match(text, /live API: AI on · 363 left/);
   assert.match(text, /resets at 08:00 UTC \(midnight Pacific\), in 12 h/);
-  assert.match(text, /61\.2 MB · new-player gate 120 MB \(51%\) · Atlas M0 512 MB \(12%\)/);
+  assert.match(text, /player data 61\.2 MB · new-player gate 120 MB \(51%\)/);
+  assert.match(text, /reference data \(positions, openings\) 281 MB · budget 300 MB \(94%\)/);
+  assert.match(text, /total 342\.2 MB · Atlas M0 512 MB \(67%\)/);
+  assert.match(text, /biggest: positionStats 280\.5 · games 40\.1/);
+  assert.match(text, /live API says: player data 61\.2 MB of 120 · reference 288\.4 MB · total 349\.6 MB/);
   assert.match(text, /lichess:drnykterstein: all answered/);
   assert.match(text, /commit 84ab56e/);
   assert.match(text, /Nothing needs attention/);
@@ -177,7 +201,7 @@ test("formatStatus: all well → the figures and 'Nothing needs attention'", () 
 test("formatStatus: each problem is listed under 'Needs attention'", () => {
   const db: DbStatus = {
     ...base,
-    storage: { usedMb: 110, collections: null },
+    storage: { usedMb: 470, playersMb: 110, referenceMb: 360, collections: null },
     queue: { ...base.queue, expiredLeases: 2, oldestQueuedMs: 20 * 60_000 },
     newPlayersToday: 40,
   };
@@ -189,7 +213,9 @@ test("formatStatus: each problem is listed under 'Needs attention'", () => {
   const text = formatStatus(db, live, { limits }).join("\n");
   for (const w of [
     "the live AI is switched off",
-    "storage is above 80% of the new-player gate",
+    "player data is above 80% of the new-player gate",
+    "the reference data is over its budget",
+    "the database is above 90% of Atlas M0's quota",
     "2 running job(s) with an expired lease",
     "a job has been queued for over 15 minutes",
     "demo answers are stale for lichess:drnykterstein",
@@ -207,6 +233,31 @@ test("formatStatus: a budget under one question says the coach is resting; no li
   const local = formatStatus(base, null, { limits, localStale: { model: "m-1", stale: [] } }).join("\n");
   assert.match(local, /live API not checked: local check with model m-1/);
   assert.match(local, /not checked: pass the API address/);
+});
+
+test("formatStatus: storage, the cases around the split", () => {
+  const storageText = (storage: DbStatus["storage"], live: LiveStatus | null = null) => formatStatus({ ...base, storage }, live, { limits }).join("\n");
+
+  // ~280 MB of positions beside 9.4 MB of players is the normal state after Stage 4: no warning.
+  const normal = storageText({ usedMb: 290.4, playersMb: 9.4, referenceMb: 281, collections: null });
+  assert.match(normal, /player data 9\.4 MB · new-player gate 120 MB \(8%\)/);
+  assert.match(normal, /Nothing needs attention/);
+
+  const nearBudget = storageText({ usedMb: 300, playersMb: 9, referenceMb: 291, collections: null });
+  assert.ok(nearBudget.includes("! the reference data is above 95% of its budget"));
+
+  const atGate = storageText({ usedMb: 120.5, playersMb: 120.5, referenceMb: 0, collections: null });
+  assert.ok(atGate.includes("! player data is at the new-player gate"));
+
+  // The per-collection sizes couldn't be read: the total is still printed, with no gate warning to guess at.
+  const noSplit = storageText({ usedMb: 300, playersMb: null, referenceMb: null, collections: null });
+  assert.match(noSplit, /per-collection sizes couldn't be read/);
+  assert.match(noSplit, /total 300 MB · Atlas M0 512 MB \(59%\)/);
+  assert.match(noSplit, /Nothing needs attention/);
+
+  // A live API from before the split reports one number, which was the whole database.
+  const oldLive: LiveStatus = { ...liveOk, health: { ...liveOk.health!, referenceMb: null, totalMb: null } };
+  assert.match(storageText(base.storage, oldLive), /live API says 61\.2 MB of 120 \(a deploy from before the split/);
 });
 
 test("formatStatus never prints a visitor hash", () => {

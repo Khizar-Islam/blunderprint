@@ -20,9 +20,16 @@ export interface Health {
   db: boolean;
   queueDepth: number;
   version: string;
-  // dataSize + indexSize in MB, and the size at which new players stop being imported (Stage 6).
+  // All in MB of dataSize + indexSize. storageMb is the PLAYER data and storageLimitMb the size
+  // at which new players stop being imported (Stage 6); since Stage 4 the position statistics
+  // and opening names are counted apart (referenceMb, against their own budget), and totalMb is
+  // both together against Atlas's quota.
   storageMb?: number | null;
   storageLimitMb?: number;
+  referenceMb?: number | null;
+  referenceLimitMb?: number;
+  totalMb?: number | null;
+  atlasLimitMb?: number;
 }
 
 export interface Player {

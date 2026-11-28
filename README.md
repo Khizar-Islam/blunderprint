@@ -163,12 +163,13 @@ The site has no sign-in, so everything is limited per visitor and globally.
 | Requests per visitor | 300 a minute (flood guard) |
 | AI requests, everyone together | 400 a day (Google's free limit is 500) |
 | New players, everyone together | 40 a day |
-| Storage | at 120 MB of Atlas's 512 MB, the least recently viewed players are evicted to make room for a new one |
+| Storage | at 120 MB of player data (of Atlas's 512 MB), the least recently viewed players are evicted to make room for a new one |
 
 - **A visitor is a salted HMAC of the IP address.** The raw IP is never stored or logged.
 - **Counters are atomic.** One `findOneAndUpdate` with upsert per take (`count < limit → $inc 1`), in fixed hour and day windows that expire by TTL index. A take that doesn't lead to work is refunded.
 - **Only real work counts.** A cached report, a cached answer, an up-to-date player or a job someone else already started is free.
-- **Storage eviction.** When the database reaches 120 MB and a new player arrives, the players nobody has opened for the longest time are deleted: in the request, just enough to let that import through; in the background, down to 100 MB, so the next ~20 new players need no eviction. There is no job and no timer: under 120 MB this code never runs.
+- **Two storage budgets.** The gate counts the player data only (the whole database minus the reference collections: position statistics and opening names, which get their own 300 MB budget, checked by the script that uploads them). Counted together, the reference data alone would hold the gate shut and make every new player evict real ones. A second, plain limit refuses new players if the whole database reaches 490 MB. `/api/health` shows all three numbers.
+- **Storage eviction.** When the player data reaches 120 MB and a new player arrives, the players nobody has opened for the longest time are deleted: in the request, just enough to let that import through; in the background, down to 100 MB, so the next ~20 new players need no eviction. There is no job and no timer: under 120 MB this code never runs.
   - **Never evicted:** the demo player, a player viewed in the last 7 days, a player with a queued or running job or coach run, and a player whose games a browser's engine is working on. If nobody can be evicted, the new player gets the "database is full" message instead.
   - **Crash-safe without transactions.** The first step is one atomic update that marks the player and replaces its lookup key, so from that moment every page says "not found" and the name is free for a new import. Then the answers, reports, runs and games are deleted, and the player document last. A crash in between leaves a marked player, and the next round finishes it first.
   - **Measured:** one 200-game player (about 1 MB) takes ~20 ms against the tests' local MongoDB (13 database calls). On Render, with the database a network hop away, I expect a few tenths of a second per player; not measured there, because the live database is at 9 MB.

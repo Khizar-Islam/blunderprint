@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { StorageGate } from "../lib/storage.js";
+import { ATLAS_M0_MB, type StorageGate } from "../lib/storage.js";
 
 export interface HealthDeps {
   getDbStatus: () => boolean;
@@ -10,7 +10,7 @@ export interface HealthDeps {
   cacheMs?: number;
   now?: () => number;
   // The storage gate (lib/storage.ts): its own 5-minute cache, so this costs no extra reads.
-  storage?: Pick<StorageGate, "usedMb" | "limitMb">;
+  storage?: Pick<StorageGate, "sizes" | "limitMb" | "referenceLimitMb">;
 }
 
 // Always 200: Render's health check uses this route, and a 503 during a short Atlas hiccup
@@ -31,15 +31,28 @@ export function healthRouter({ getDbStatus, getQueueDepth, version, commit = "de
   router.get("/health", async (_req, res) => {
     const db = getDbStatus();
     // DB down: don't queue a count behind Mongoose's reconnect, just say we don't know.
-    const [depth, storageMb] = db ? await Promise.all([queueDepth(), storage?.usedMb() ?? null]) : [null, null];
+    const [depth, sizes] = db ? await Promise.all([queueDepth(), storage?.sizes() ?? null]) : [null, null];
     res.json({
       ok: db,
       db,
       queueDepth: depth,
       version,
       commit,
-      // dataSize + indexSize in MB, and the size at which new players stop being imported.
-      ...(storage ? { storageMb, storageLimitMb: storage.limitMb } : {}),
+      // All in MB of dataSize + indexSize (lib/storage.ts); a size is null when unreadable.
+      // - storageMb: the PLAYER data; storageLimitMb: the size at which new players stop being
+      //   imported (the gate).
+      // - referenceMb: the position statistics and opening names; referenceLimitMb: their budget.
+      // - totalMb: both together; atlasLimitMb: Atlas M0's quota.
+      ...(storage
+        ? {
+            storageMb: sizes?.playersMb ?? null,
+            storageLimitMb: storage.limitMb,
+            referenceMb: sizes?.referenceMb ?? null,
+            referenceLimitMb: storage.referenceLimitMb,
+            totalMb: sizes?.totalMb ?? null,
+            atlasLimitMb: ATLAS_M0_MB,
+          }
+        : {}),
     });
   });
   return router;

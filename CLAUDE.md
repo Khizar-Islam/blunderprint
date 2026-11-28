@@ -359,7 +359,16 @@ answers: { playerId, questionKey, question, analysedGamesHash, promptVersion, mo
 | players + games + reports + runs | ≤ 150 MB |
 | Headroom | ~60 MB |
 
-**Storage gate (Stage 6, built):** no NEW player is imported once `dataSize + indexSize` (`dbStats`) reaches `STORAGE_NEW_PLAYER_LIMIT_MB` (120 MB): 503 `storage_full`. Stored players can still be refreshed. `lib/storage.ts` caches the reading for 5 minutes and fails open (a failed `dbStats` logs a warning and isn't cached). `/api/health` shows `storageMb` and `storageLimitMb`.
+**Storage gate (Stage 6, built):** no NEW player is imported once the PLAYER data's `dataSize + indexSize` reaches `STORAGE_NEW_PLAYER_LIMIT_MB` (120 MB): 503 `storage_full`. Stored players can still be refreshed. `lib/storage.ts` caches the reading for 5 minutes and fails open (a failed reading logs a warning and isn't cached). `/api/health` shows `storageMb` and `storageLimitMb`.
+
+**Player data and reference data are measured apart (Stage 4 chunk A, 28 Nov 2026; `lib/storage.ts`).** Until then the gate read the whole database, so ~300 MB of `positionStats` would have held it shut for good and made every new player evict real players.
+- **Reference data** = the collections in `REFERENCE_COLLECTIONS`: `positionStats`, `openings`, `referenceMeta` (one marker document: what was published, and whether it is ready). **The Stage 4 models and the import script must use those name constants**: a collection under another name counts as player data.
+- **Player data** = the whole database (`dbStats`) MINUS the reference collections. One `listCollections` asks which of them exist, and `$collStats` runs only on those; a missing one is simply 0, with no error to interpret (`$collStats` on a missing collection fails, and telling that failure from a real one by its code or wording would, the day the check missed, fail every reading and leave the gate open for good). A real failure of any of the reads fails the whole reading (fail open + `dbstats_failed`). Not a sum over a list of player collections, so a collection added later counts as player data by default: the safe side for a gate. Two reads per 5-minute cache today, up to five once the three collections exist.
+- **The gate, the eviction's estimate and its 100 MB target all use the player number** (`usedMb()`); nothing in `lib/eviction.ts` changed.
+- **The reference budget** (`REFERENCE_DATA_LIMIT_MB`, 300) is enforced by the import script, which must refuse to publish a bigger set. The API only measures and shows it.
+- **A backstop on the whole database:** a NEW player is refused (503 `storage_full`) once the total reaches `STORAGE_TOTAL_LIMIT_MB` (490 of Atlas's 512), whatever the split. It is POST import's first storage check and tries no eviction: with the player data under its own gate, deleting players is the wrong cure. 120 + 300 = 420, so 92 MB of headroom; startup warns `storage_budgets_overlap` if the gate and the reference budget don't fit under the total limit.
+- **`/api/health`:** `storageMb` / `storageLimitMb` (player data, the gate: the same names as before, now the player number), `referenceMb` / `referenceLimitMb`, `totalMb` / `atlasLimitMb` (512). Sizes are null when unreadable.
+- **`ops:status`** prints the three lines and warns at: player data ≥ 80% of the gate, reference data ≥ 95% of (or over) its budget, total ≥ 90% of 512. Against a live API from before the split it says that its one number was the whole database.
 
 **Storage eviction (Stage 8 chunk E, built 20 Nov 2026; `lib/eviction.ts`).** It replaced the planned "storage guard job": there is no job and no timer.
 - **When:** only when POST import finds the gate full for a NEW player, and only as that route's LAST check, right before the enqueue (§10 "POST import check order"): a visitor over their limit, the day's new-player cap or a full queue is refused first, and nothing is deleted for them. Below the gate the code never runs. **Tested, but it has never triggered in production** (the live database is at ~9 MB).
@@ -583,7 +592,7 @@ A follow-up question about the player's own games, answered with the same read-o
 ## 11. API routes
 
 ```
-GET  /api/health                                   → { ok, db, queueDepth, version, commit, storageMb, storageLimitMb }
+GET  /api/health                                   → { ok, db, queueDepth, version, commit, storageMb, storageLimitMb, referenceMb, referenceLimitMb, totalMb, atlasLimitMb } (§7: player data / reference data / both)
 POST /api/players/:platform/:username/import       → 202 { jobId } or 200 { upToDate: true } (idempotent: returns the running job) (?trigger=auto|user, §10 Guards)
 GET  /api/players/:platform/:username              → { player, activeJob } (player: profile + importState + counts; no summary)
 GET  /api/players/:platform/:username/summary      → { summary, cached, extracting } (?color=&speed=&from=&to=)
@@ -859,6 +868,7 @@ LIMIT_IMPORTS_PER_HOUR=5 LIMIT_IMPORTS_PER_DAY=15 LIMIT_REPORTS_PER_DAY=3
 LIMIT_REQUESTS_PER_MINUTE=300   # flood guard
 STORAGE_NEW_PLAYER_LIMIT_MB=120 NEW_PLAYERS_PER_DAY=40 IMPORT_QUEUE_MAX=10
 STORAGE_EVICT_TO_MB=100         # Stage 8: at the gate, evict in the background down to this (§7)
+REFERENCE_DATA_LIMIT_MB=300 STORAGE_TOTAL_LIMIT_MB=490   # Stage 4: the reference data's own budget; the backstop on the whole database (§7)
 LIMIT_ASKS_PER_HOUR=6 LIMIT_ASKS_PER_DAY=20 COACH_QUEUE_MAX=5               # Stage 6 chunk B
 ASK_MAX_MODEL_CALLS=6 ASK_MAX_REPAIR_CALLS=1 ASK_MAX_REQUESTS=10 ASK_RUN_TIMEOUT_MS=120000
 PORT=5000

@@ -226,11 +226,55 @@ describe("storage gate and the new-player cap", () => {
     });
   });
 
-  it("/api/health shows the storage reading and the limit", async () => {
-    await withApp({ storage: fakeStorage(42.5, 120) }, async (api) => {
+  it("/api/health shows the player data against the gate, the reference data against its budget, and the total against Atlas", async () => {
+    await withApp({ storage: fakeStorage(42.5, 120, 280.3) }, async (api) => {
       const health = (await (await fetch(`${api}/health`)).json()) as Record<string, unknown>;
-      assert.equal(health.storageMb, 42.5);
+      assert.equal(health.storageMb, 42.5, "storageMb is the player data: what the gate compares");
       assert.equal(health.storageLimitMb, 120);
+      assert.equal(health.referenceMb, 280.3);
+      assert.equal(health.referenceLimitMb, 300);
+      assert.equal(health.totalMb, 322.8);
+      assert.equal(health.atlasLimitMb, 512);
+    });
+  });
+
+  it("/api/health with an unreadable size: the sizes are null, the limits still there, and it is still 200", async () => {
+    await withApp({ storage: fakeStorage(null, 120) }, async (api) => {
+      const res = await fetch(`${api}/health`);
+      assert.equal(res.status, 200);
+      const health = (await res.json()) as Record<string, unknown>;
+      assert.deepEqual(
+        [health.storageMb, health.referenceMb, health.totalMb, health.storageLimitMb, health.referenceLimitMb, health.atlasLimitMb],
+        [null, null, null, 120, 300, 512],
+      );
+    });
+  });
+
+  // Stage 4: ~300 MB of position statistics share the database with the players.
+  it("300 MB of reference data and 9 MB of players: a new player is imported, and nobody is asked to make room", async () => {
+    let calls = 0;
+    const spy: Evictor = { makeRoom: async () => (calls++, "ok"), idle: async () => {} };
+    await withApp({ storage: fakeStorage(9.4, 120, 300), evictor: spy }, async (api) => {
+      assert.equal((await postImport(api, "newbie")).status, 202);
+      assert.equal(calls, 0, "the gate is about the player data: no eviction");
+    });
+  });
+
+  it("the whole database at the total limit: a NEW player gets 503 storage_full with no eviction and no import counted; a stored player still imports", async () => {
+    let calls = 0;
+    const spy: Evictor = { makeRoom: async () => (calls++, "ok"), idle: async () => {} };
+    const storage = fakeStorage(100, 120, 390); // 490 MB in all; the player data is under its own gate
+    await withApp({ storage, evictor: spy }, async (api) => {
+      await storedPlayer("alice");
+      const refused = await postImport(api, "newbie");
+      assert.equal(refused.status, 503);
+      assert.equal((await body(refused)).code, "storage_full");
+      assert.equal(calls, 0, "deleting players is not tried for the total");
+      assert.equal(await Usage.countDocuments({ count: { $gt: 0 } }), 0, "nothing was counted for the refused import");
+      assert.equal((await postImport(api, "alice")).status, 202, "a stored player's re-import");
+      assert.equal((await postImport(api, "demoguy")).status, 202, "a demo player's first import");
+      storage.setReference(389.9);
+      assert.equal((await postImport(api, "newbie")).status, 202);
     });
   });
 

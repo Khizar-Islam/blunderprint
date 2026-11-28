@@ -2,8 +2,8 @@
 //   npm run ops:status -- https://<the API's address>
 //   (or set OPS_API_URL; without an address the live API isn't asked, only the database)
 //
-// Prints: today's AI budget (used, left, reset time), storage against the new-player gate and
-// Atlas's 512 MB, the job queue and failures, coach runs, whether the demo player's suggested
+// Prints: today's AI budget (used, left, reset time), storage (the player data against the
+// new-player gate, the reference data against its budget, both against Atlas's 512 MB), the job queue and failures, coach runs, whether the demo player's suggested
 // questions are still answered, how many visitors are at a limit today, and the live deploy.
 // Only READS: the database from backend/.env (find, count, aggregate, dbStats) and two kinds of
 // GET on the live API (/api/health, and GET /report for each demo player, which writes nothing
@@ -12,6 +12,7 @@
 import mongoose from "mongoose";
 import { staleDemoAnswers } from "../src/agent/suggestions.js";
 import { loadEnv } from "../src/config/env.js";
+import { ATLAS_M0_MB } from "../src/lib/storage.js";
 import { collectDbStatus, fetchLive, formatStatus, type StatusLimits } from "../src/ops/status.js";
 
 const env = loadEnv();
@@ -29,7 +30,8 @@ const limits: StatusLimits = {
   askMinRequests: env.ASK_MAX_REQUESTS,
   reportMinRequests: env.COACH_MAX_REQUESTS,
   storageGateMb: env.STORAGE_NEW_PLAYER_LIMIT_MB,
-  atlasMb: 512,
+  referenceBudgetMb: env.REFERENCE_DATA_LIMIT_MB,
+  atlasMb: ATLAS_M0_MB,
   importsPerHour: env.LIMIT_IMPORTS_PER_HOUR,
   importsPerDay: env.LIMIT_IMPORTS_PER_DAY,
   reportsPerDay: env.LIMIT_REPORTS_PER_DAY,

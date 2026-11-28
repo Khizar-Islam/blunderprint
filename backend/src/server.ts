@@ -39,7 +39,16 @@ logger.info("coach_ready", { model: coach.modelName, available: coach.available,
 
 // The Stage 6 guards: visitor hash (IP_HASH_SALT), per-visitor limits, flood guard, storage gate.
 const guards = guardsFromEnv(env);
-logger.info("guards_ready", { limits: guards.limits, storageLimitMb: guards.storage.limitMb });
+logger.info("guards_ready", { limits: guards.limits, storageLimitMb: guards.storage.limitMb, referenceLimitMb: guards.storage.referenceLimitMb, totalLimitMb: guards.storage.totalLimitMb });
+// The player gate and the reference budget must fit under the total limit together, or the
+// total backstop would refuse new players while both parts are inside their own budget.
+if (guards.storage.limitMb + guards.storage.referenceLimitMb > guards.storage.totalLimitMb) {
+  logger.warn("storage_budgets_overlap", {
+    storageLimitMb: guards.storage.limitMb,
+    referenceLimitMb: guards.storage.referenceLimitMb,
+    totalLimitMb: guards.storage.totalLimitMb,
+  });
+}
 
 const app = createApp({
   corsOrigins: env.corsOrigins,

@@ -3,6 +3,7 @@ import { AgentRun } from "../db/models/agentRun.js";
 import { Job, JOB_TYPES } from "../db/models/job.js";
 import { Usage } from "../db/models/usage.js";
 import { msUntilPacificMidnight, pacificDay } from "../lib/quota.js";
+import { REFERENCE_COLLECTIONS } from "../lib/storage.js";
 
 // `npm run ops:status` (scripts/opsStatus.ts, Stage 6 chunk D): one read-only look at the live
 // system. Three parts, kept apart so they can be tested:
@@ -22,6 +23,7 @@ export interface StatusLimits {
   askMinRequests: number; // ASK_MAX_REQUESTS: POST /ask refuses below this
   reportMinRequests: number; // COACH_MAX_REQUESTS: POST /report refuses below this
   storageGateMb: number;
+  referenceBudgetMb: number; // REFERENCE_DATA_LIMIT_MB: the position statistics + opening names
   atlasMb: number;
   importsPerHour: number;
   importsPerDay: number;
@@ -34,7 +36,10 @@ export interface StatusLimits {
 export interface DbStatus {
   at: Date;
   ai: { day: string; used: number; scriptedUsed: number; resetsInMs: number };
-  storage: { usedMb: number; collections: { name: string; mb: number }[] | null } | null;
+  // usedMb is the whole database. The split (lib/storage.ts): playersMb is what the new-player
+  // gate measures, referenceMb the position statistics and opening names; both null when the
+  // per-collection sizes couldn't be read.
+  storage: { usedMb: number; playersMb: number | null; referenceMb: number | null; collections: { name: string; mb: number }[] | null } | null;
   queue: {
     active: { type: string; queued: number; running: number }[];
     oldestQueuedMs: number | null;
@@ -119,34 +124,42 @@ export async function collectDbStatus(limits: StatusLimits, at: Date = new Date(
   };
 }
 
-// dataSize + indexSize: what the storage gate measures and Atlas M0's 512 MB counts
-// (lib/storage.ts). Per collection the same two numbers ($collStats). null when unreadable.
+// dataSize + indexSize: what Atlas M0's 512 MB counts (lib/storage.ts). Per collection the same
+// two numbers ($collStats), which also give the split the storage gate uses: the reference
+// collections on one side, everything else (the player data) on the other. null when unreadable.
 async function readStorage(): Promise<DbStatus["storage"]> {
   const db = mongoose.connection.db;
   if (!db) return null;
   try {
     const stats = await db.stats();
-    const usedMb = round1((Number(stats.dataSize ?? 0) + Number(stats.indexSize ?? 0)) / MB);
+    const total = Number(stats.dataSize ?? 0) + Number(stats.indexSize ?? 0);
+    const usedMb = round1(total / MB);
     let collections: { name: string; mb: number }[] | null = null;
+    let playersMb: number | null = null;
+    let referenceMb: number | null = null;
     try {
       const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name).filter((n) => !n.startsWith("system."));
-      collections = (
-        await Promise.all(
-          names.map(async (name) => {
-            const [s] = await db
-              .collection(name)
-              .aggregate<{ storageStats: { size: number; totalIndexSize: number } }>([{ $collStats: { storageStats: {} } }])
-              .toArray();
-            return { name, mb: round1(((s?.storageStats.size ?? 0) + (s?.storageStats.totalIndexSize ?? 0)) / MB) };
-          }),
-        )
-      )
+      const all = await Promise.all(
+        names.map(async (name) => {
+          const [s] = await db
+            .collection(name)
+            .aggregate<{ storageStats: { size: number; totalIndexSize: number } }>([{ $collStats: { storageStats: {} } }])
+            .toArray();
+          return { name, bytes: (s?.storageStats.size ?? 0) + (s?.storageStats.totalIndexSize ?? 0) };
+        }),
+      );
+      const reference = all.filter((c) => REFERENCE_COLLECTIONS.includes(c.name)).reduce((sum, c) => sum + c.bytes, 0);
+      referenceMb = round1(reference / MB);
+      // The gate's own arithmetic: the whole database minus the reference collections.
+      playersMb = round1(Math.max(0, total - reference) / MB);
+      collections = all
+        .map((c) => ({ name: c.name, mb: round1(c.bytes / MB) }))
         .sort((a, b) => b.mb - a.mb)
         .slice(0, 6);
     } catch {
       collections = null; // $collStats refused: the total is still worth printing
     }
-    return { usedMb, collections };
+    return { usedMb, playersMb, referenceMb, collections };
   } catch {
     return null;
   }
@@ -156,7 +169,7 @@ async function readStorage(): Promise<DbStatus["storage"]> {
 
 export interface LiveStatus {
   base: string;
-  health: { ok: boolean; db: boolean; version: string; commit: string | null; queueDepth: number | null; storageMb: number | null; storageLimitMb: number | null } | null;
+  health: { ok: boolean; db: boolean; version: string; commit: string | null; queueDepth: number | null; storageMb: number | null; storageLimitMb: number | null; referenceMb: number | null; totalMb: number | null } | null;
   healthMs: number | null;
   error: string | null;
   demo: { player: string; ai: { enabled: boolean; budgetLeft: number; canStart: boolean } | null; unanswered: string[] | null; error: string | null }[];
@@ -185,6 +198,9 @@ export async function fetchLive(base: string, demoPlayers: string[], fetchImpl: 
       queueDepth: typeof h.queueDepth === "number" ? h.queueDepth : null,
       storageMb: typeof h.storageMb === "number" ? h.storageMb : null,
       storageLimitMb: typeof h.storageLimitMb === "number" ? h.storageLimitMb : null,
+      // null on a deploy from before the split (Stage 4 chunk A): storageMb was the whole database then.
+      referenceMb: typeof h.referenceMb === "number" ? h.referenceMb : null,
+      totalMb: typeof h.totalMb === "number" ? h.totalMb : null,
     };
   } catch (err) {
     out.error = errorText(err);
@@ -256,12 +272,27 @@ export function formatStatus(db: DbStatus, live: LiveStatus | null, opts: Format
   h("Storage (dataSize + indexSize)");
   if (db.storage) {
     const s = db.storage;
-    lines.push(`  ${s.usedMb} MB · new-player gate ${limits.storageGateMb} MB (${Math.round((s.usedMb / limits.storageGateMb) * 100)}%) · Atlas M0 ${limits.atlasMb} MB (${Math.round((s.usedMb / limits.atlasMb) * 100)}%)`);
-    if (s.usedMb >= limits.storageGateMb) warn.push("storage is at the new-player gate: new players are refused");
-    else if (s.usedMb >= limits.storageGateMb * 0.8) warn.push("storage is above 80% of the new-player gate");
+    const pct = (n: number, of: number) => `${Math.round((n / of) * 100)}%`;
+    if (s.playersMb != null && s.referenceMb != null) {
+      lines.push(`  player data ${s.playersMb} MB · new-player gate ${limits.storageGateMb} MB (${pct(s.playersMb, limits.storageGateMb)})`);
+      lines.push(`  reference data (positions, openings) ${s.referenceMb} MB · budget ${limits.referenceBudgetMb} MB (${pct(s.referenceMb, limits.referenceBudgetMb)})`);
+      if (s.playersMb >= limits.storageGateMb) warn.push("player data is at the new-player gate: a new player evicts the least recently viewed ones");
+      else if (s.playersMb >= limits.storageGateMb * 0.8) warn.push("player data is above 80% of the new-player gate");
+      if (s.referenceMb > limits.referenceBudgetMb) warn.push("the reference data is over its budget");
+      else if (s.referenceMb >= limits.referenceBudgetMb * 0.95) warn.push("the reference data is above 95% of its budget");
+    } else lines.push("  (the per-collection sizes couldn't be read: no split into player and reference data)");
+    lines.push(`  total ${s.usedMb} MB · Atlas M0 ${limits.atlasMb} MB (${pct(s.usedMb, limits.atlasMb)})`);
+    if (s.usedMb >= limits.atlasMb * 0.9) warn.push("the database is above 90% of Atlas M0's quota");
     if (s.collections) lines.push("  biggest: " + s.collections.map((c) => `${c.name} ${c.mb}`).join(" · "));
   } else lines.push("  (dbStats couldn't be read)");
-  if (live?.health?.storageMb != null) lines.push(`  live API says ${live.health.storageMb} MB of ${live.health.storageLimitMb} (cached up to 5 min)`);
+  const lh = live?.health;
+  if (lh?.storageMb != null) {
+    lines.push(
+      lh.totalMb != null
+        ? `  live API says: player data ${lh.storageMb} MB of ${lh.storageLimitMb} · reference ${lh.referenceMb ?? "?"} MB · total ${lh.totalMb} MB (cached up to 5 min)`
+        : `  live API says ${lh.storageMb} MB of ${lh.storageLimitMb} (a deploy from before the split: this is the whole database; cached up to 5 min)`,
+    );
+  }
 
   // Queue
   h("Queue (queued / running)");

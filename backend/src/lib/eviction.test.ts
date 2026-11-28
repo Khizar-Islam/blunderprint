@@ -9,7 +9,7 @@ import { Job } from "../db/models/job.js";
 import { Player } from "../db/models/player.js";
 import { Report } from "../db/models/report.js";
 import { EVICT_GATE_MARGIN_MB, EVICT_PROTECT_VIEWED_MS, createEvictor, tombstone, type EvictStep, type EvictorOptions } from "./eviction.js";
-import type { StorageGate } from "./storage.js";
+import { createStorageGate, type StorageGate } from "./storage.js";
 
 // The storage eviction against a real (in-memory) MongoDB. Documents are inserted through the
 // driver (Model.collection), so a test controls every field, including createdAt, and a game
@@ -32,9 +32,13 @@ const daysAgo = (n: number) => new Date(Date.now() - n * DAY);
 function gate(usedMb: number | null, limitMb = 120) {
   const g = {
     limitMb,
+    referenceLimitMb: 300,
+    totalLimitMb: 490,
     resets: 0,
     usedMb: async () => usedMb,
+    sizes: async () => (usedMb === null ? null : { playersMb: usedMb, referenceMb: 0, totalMb: usedMb }),
     full: async () => usedMb !== null && usedMb >= limitMb,
+    totalFull: async () => false,
     reset() {
       g.resets++;
     },
@@ -192,6 +196,34 @@ describe("who goes, and who never does", () => {
     await player("old", 90);
     assert.equal(await evictor(gate(null)).makeRoom(), "ok");
     assert.deepEqual(await stored(), ["old"]);
+  });
+
+  // Stage 4: the position statistics share the database. The estimate must start from the
+  // PLAYER data (the real gate, fed a whole-database reading with its reference share), or one
+  // new player would evict everyone trying to get 421 MB under 118.
+  it("300 MB of reference data beside the players: the estimate starts from the player data, and only what the gate needs goes", async () => {
+    for (let i = 0; i < 6; i++) await player(`p${i}`, 90 - i); // p0 is the least recently viewed
+    let reads = 0;
+    const storage = createStorageGate({
+      limitMb: 120,
+      readStats: async () => {
+        reads++;
+        return { dataSize: 421 * MB, indexSize: 0, referenceSize: 300 * MB };
+      },
+    });
+    assert.equal(await storage.usedMb(), 121);
+    // 121 → under 118 takes four players of 1 MB (117); from 421 it would take all six and fail.
+    assert.equal(await evictor(storage).makeRoom(), "ok");
+    assert.deepEqual(await stored(), ["p4", "p5"]);
+    assert.equal(reads, 1, "one reading for the gate and the eviction");
+  });
+
+  it("reference data alone never starts an eviction: players at 9 MB beside 300 MB is room", async () => {
+    await player("old", 90);
+    const storage = createStorageGate({ limitMb: 120, readStats: async () => ({ dataSize: 309 * MB, indexSize: 0, referenceSize: 300 * MB }) });
+    assert.equal(await storage.full(), false);
+    assert.equal(await evictor(storage).makeRoom(), "ok");
+    assert.deepEqual(await stored(), ["old"], "nobody is evicted");
   });
 
   it("at most maxPerRound players in one round", async () => {

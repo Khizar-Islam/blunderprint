@@ -109,6 +109,10 @@ export async function collectionBytes(db: mongoose.mongo.Db, name: string): Prom
 // ($collStats on a missing collection fails, and telling that failure from a real one by its
 // code or wording would, on the day the check missed, fail every reading and leave the gate
 // open for good). ops:status reads the collections the same way.
+// listCollections is called with NO filter, and the names are picked out here: Atlas M0 refuses
+// a `{ name: { $in: [...] } }` filter (error 8000 AtlasError "can't get regex from filter doc
+// not a regex", read on live 28 Nov 2026), though a real mongod, and so the tests' in-memory
+// one, accepts it. The first version used that filter and every live reading failed.
 // A real failure (of dbStats, listCollections or a $collStats) fails the whole reading: a
 // total without its reference part would be compared with the wrong limit. That includes a
 // collection dropped between the two calls; the next reading is right again.
@@ -118,7 +122,7 @@ export async function readDbSizes(
   sizeOf: (db: mongoose.mongo.Db, name: string) => Promise<number> = collectionBytes,
 ): Promise<Required<DbSizes>> {
   if (!db) throw new Error("Not connected");
-  const [stats, listed] = await Promise.all([db.stats(), db.listCollections({ name: { $in: [...REFERENCE_COLLECTIONS] } }, { nameOnly: true }).toArray()]);
+  const [stats, listed] = await Promise.all([db.stats(), db.listCollections({}, { nameOnly: true }).toArray()]);
   const existing = new Set(listed.map((c) => c.name));
   const reference = await Promise.all(REFERENCE_COLLECTIONS.filter((name) => existing.has(name)).map((name) => sizeOf(db, name)));
   return {

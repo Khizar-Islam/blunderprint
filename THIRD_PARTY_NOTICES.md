@@ -254,6 +254,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 - **Licence:** CC0 1.0 (public domain dedication). No notice is required; they are credited anyway.
 - **Read from:** [`COPYING.txt`](https://github.com/lichess-org/chess-openings/blob/master/COPYING.txt) in lichess-org/chess-openings, and <https://database.lichess.org/> ("released under the Creative Commons CC0 license").
 - **Use:** planned (opening names by position, and position statistics built offline from the game database). Neither is in the running app yet.
+- **The game database is read from** Lichess's own parquet copy on Hugging Face, [`Lichess/standard-chess-games`](https://huggingface.co/datasets/Lichess/standard-chess-games) (its dataset card says CC0-1.0; read on 28 November 2026), by `scripts/import-positions`. The downloaded files are never committed.
 
 ## Game data from Chess.com and Lichess
 
@@ -266,5 +267,6 @@ Everything else the app runs on comes from npm and is used unmodified. Each pack
 
 - **web:** MIT (Next.js, React, motion and most others), ISC, 0BSD (tslib), BSD-3-Clause (source-map-js), Apache-2.0 (@swc/helpers, sharp, detect-libc, baseline-browser-mapping), CC-BY-4.0 (caniuse-lite, build-time data), and sharp's prebuilt image library (Apache-2.0 and LGPL-3.0-or-later; used by Next.js on the server, not sent to the browser).
 - **backend:** MIT (Express, Mongoose, zod and most others), ISC, BSD-2-Clause, BSD-3-Clause (qs), Apache-2.0 (the MongoDB driver, bson, kareem, mongodb-connection-string-url).
+- **scripts/import-positions** (the offline import: run by hand on a laptop, never deployed or served; read on 29 November 2026): MIT ([DuckDB](https://github.com/duckdb/duckdb)'s Node client `@duckdb/node-api` 1.4.5-r.1 with its prebuilt DuckDB library, which reads the parquet files; and the MongoDB driver's small helpers), BSD-2-Clause (chess.js, webidl-conversions), Apache-2.0 (the MongoDB driver, bson, mongodb-connection-string-url).
 
 All of these allow use inside an AGPL-3.0-or-later project.

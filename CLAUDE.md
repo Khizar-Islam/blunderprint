@@ -16,8 +16,8 @@ There is a **separate companion document**, `blunderprint-chat-companion.md`, fo
 - **Errors:** when something breaks, tell me in one line what actually went wrong before showing the fix.
 - **Ask first** before anything destructive: dropping or clearing collections, deleting files with real work in them, force-pushing, or rewriting git history.
 - **Git:** stage files by name, never `git add -A` or `git add .`, and never commit the `.claude/` folder (it's my local settings). Don't commit or push until I approve the diff. After I approve, commit, push, and tell me the commit hash. Commit messages carry no Co-Authored-By or other AI attribution trailer; I'll say so if that changes.
-- **Reports:** at the end of each task, give me `git status`, the full `git diff` as plain text (use `--ignore-cr-at-eol`, because I'm on Windows with CRLF checkouts), the test results, and anything you're unsure about.
-- **My machine:** Windows, cmd terminal, VS Code, **8 GB RAM**. Don't run heavy jobs (the dataset import) while dev servers and the browser are running. Commands must work in Windows cmd.
+- **Reports:** at the end of each task, give me `git status`, the full `git diff` as plain text (use `--ignore-cr-at-eol`, because I'm on Windows with CRLF checkouts), the test results, and anything you're unsure about. Save every diff, report and screenshot into `C:\Users\hp\Desktop\blunderprint-review\` (a subfolder per stage), never loose on the Desktop.
+- **My machine:** Windows, cmd terminal, VS Code, **16 GB RAM**. Don't run heavy jobs (the dataset import) while dev servers and the browser are running. Commands must work in Windows cmd.
 - **At the start of a dev session,** list every terminal I need and what state it should be in. Assume nothing is running.
 - **Secrets:** never print values from `.env` files. Variable names only.
 - **Verify before assuming:** library versions, Gemini model names, API parameters. Things change fast, and we've been burned by deprecated Gemini models before.
@@ -205,7 +205,12 @@ blunderprint/
 │  │                          Copying.txt GPL text, SOURCE.txt where the source is)
 │  └─ .env.example
 └─ scripts/
-   └─ import-positions/      (offline: Lichess parquet → positionStats)
+   └─ import-positions/      (offline, on my laptop only: Lichess parquet → positionStats. Its own small npm package
+                              (DuckDB is 95 MB of node_modules that Render must never install), §9.
+                              src/: config.ts plies / bands / thresholds, sql.ts the DuckDB counting, replay.ts move
+                              sequences → positions (uses backend/src/chess/fen.ts), pipeline.ts the local tables,
+                              shapes.ts the document shapes; inspect.ts, measure.ts, sizes.ts the chunk B scripts.
+                              data/ work/ spill/ out/ are gitignored: data files are never committed)
 ```
 
 ---
@@ -226,7 +231,7 @@ blunderprint/
 - **One request at a time across the whole app.** On `429`, wait a full minute.
 - If a game already has Lichess computer analysis, keep its evals and skip our engine for it. That saves time.
 
-**Lichess game database** (CC0): the Hugging Face dataset `Lichess/standard-chess-games`, partitioned by year/month into ~170 MB parquet shards.
+**Lichess game database** (CC0): the Hugging Face dataset `Lichess/standard-chess-games`, partitioned by year/month into parquet shards of about 1 GB (a 2025 month has 62–69 of them; one shard is about 1.4 million games, half a day of play).
 - Used **only offline**, by `scripts/import-positions`, to build `positionStats`.
 - Read the parquet schema first (expected: headers such as `WhiteElo`, `BlackElo`, `Result`, `TimeControl`, `ECO`, and the movetext). Don't assume column names.
 
@@ -316,6 +321,7 @@ Indexes: `{ status: 1, runAfter: 1 }`; unique partial index on `key` where statu
   total, moves: [ { uci, san, w, d, l } ] }   // top moves only, sorted by count
 ```
 `_id` doubles as the lookup key (no extra index). Built offline (section 9).
+**Decided 30 Nov 2026 (Stage 4 chunk B), built in chunks C/D:** the stored shape will be one document per position with the bands inside, `{ _id: "<normalizedFen>", bands: { "<band>": { total, moves: [[uci, w, d, l]] } } }` (358 bytes per position-in-a-band with its index, against 577 for the shape above; §9). SAN is not stored: it is worked out from the FEN and the UCI move.
 
 ### openings
 `{ eco, name, pgn, uci, epd }`, index `{ epd: 1 }`.
@@ -446,16 +452,39 @@ answers: { playerId, questionKey, question, analysedGamesHash, promptVersion, mo
 
 `scripts/import-positions` runs **on my laptop, once**, never on Render.
 
-1. Download 1 parquet shard of `Lichess/standard-chess-games` into a dedicated folder. **Print the schema and 3 sample rows first.**
-2. Pick a parquet reader that works on Windows (DuckDB or a pure-JS reader). Choose, tell me why, and test it on one shard.
-3. **Filter:** rated standard games, blitz/rapid/classical, both players in the same rating band.
-4. For each game, replay the first **16 plies** with chess.js, normalize each position, and count the next move with its result, per band.
-5. Aggregate in memory with a **size-capped map**. When it's full, flush with `bulkWrite` upserts (`$inc`) in batches of ~1,000. Watch memory: I have 8 GB.
-6. After all the shards: drop positions seen fewer than `MIN_POSITION_GAMES` times (start at 20), and keep the top 8 moves per position.
-7. Print a report: games read, games kept, positions written, collection size, index size and time taken.
-8. **Scale up stepwise.** Measure one shard, estimate the size per shard, then decide how many shards fit inside 300 MB. Tell me the numbers before importing more.
+**The design, as measured in chunk B (29–30 Nov 2026; two real shards, nothing uploaded yet). It replaced the first sketch (a size-capped map in Node flushed to Atlas with `$inc` upserts): everything is counted and pruned locally, and only the final pruned set is published.**
 
-The script must be **resumable and idempotent**. Track the processed shards in a small `importLog` collection so a crash doesn't double-count.
+1. **Reader: DuckDB** (`@duckdb/node-api` 1.4.5, MIT; an analytics database that runs inside the Node process and reads parquet files directly). It reads only the columns it needs, spills to disk past its memory limit, and counted a 1 GB shard in 45 s. Limited to **3 GB** (`MEMORY_LIMIT`, pipeline.ts): at 6 GB the process peaked at 5.1 GB and Windows ran out of memory on the two-shard run; at 3 GB it peaked at 3.2 GB.
+2. **Filter** (sql.ts `REASON_SQL`): rated or casual standard games of Bullet / Blitz / Rapid / Classical (the `Event` text; no UltraBullet or correspondence), a decisive or drawn result, termination Normal / Time forfeit / Insufficient material, no BOT, both ratings present, readable moves. Kept: 92.2% and 98.0% of the two shards (the first one, the last day of a month, had 91,358 games without a result).
+3. **Bands per mover:** 0-1199 / 1200-1599 / 1600-1999 / 2000+. Each move is counted in the band of the player who MADE it, with win / draw / loss from that player's side. Not "both players in the same band": that would throw away most games.
+4. **Count by the text of the moves, replay each distinct sequence once.** DuckDB counts per (first N moves as text, band) for the first **16 plies**; Node then plays every DISTINCT sequence once (`replay.ts`) to get the normalized FEN before its last move (the backend's own `normalizedFenOf`, imported) and the move as UCI; the counts are joined to positions, so move orders that reach one position are added up.
+   - 9.03 million distinct sequences per shard, 0 refused. The sequences are walked in sorted order, so one move is played per sequence.
+   - **chess.js's public `move()` was too slow** (143 µs a move: 30 minutes a shard). The replay uses the three internal methods `move()` is made of (28–41 µs, 5.7 minutes a shard, identical results). chess.js is pinned to exactly 1.4.0 (the backend's version), the constructor checks the methods exist, and `replay.test.ts` compares every answer with the public API on hand-picked lines and 300 random games. One-off check on a whole shard (30 Nov 2026): all 9,034,102 sequences of the first shard, whose stored rows the slow public replay had written, were played again the fast way: 5,379,285 positions, 0 mismatches.
+   - "Replay only sequences seen twice" would keep 10% of the sequences but lose 24% of the positions: rejected.
+5. **Prune at the end:** positions with fewer than `MIN_POSITION_GAMES` (20) games in a band are dropped, and the top 8 moves kept (`prunedSql`: totals first, lists only for the kept positions; the other order used 8 GB and didn't finish).
+6. **Resumable and idempotent:** the local DuckDB file is the import log. A shard's counts and its row in `shards` commit in ONE transaction, a shard with a row is never counted again, and the replay skips sequences already played. Atlas gets one marker document (`referenceMeta`) when a set is published (chunk D).
+
+**Measured** (`npm run measure`, `npm run sizes` in `scripts/import-positions`; outputs in its gitignored `out/`):
+
+| | One shard (2025-09, #61) | Two shards (+ 2025-06, #32) |
+|---|---|---|
+| Games read / kept | 1,404,030 / 1,294,463 | 2,806,940 / 2,669,439 |
+| Positions (in a band) with ≥ 10 / 20 / 30 games | 135,129 / 63,645 / 41,486 | 277,385 / 131,858 / 86,248 |
+| Moves kept per position (≥ 20) | 6.23 | 6.22 |
+| Share of all counted moves those positions cover | 54.1% | 58.4% |
+| Shape C in MongoDB (documents + index, what Atlas counts) | 21.7 MB | 45.0 MB |
+
+- **No saturation:** positions kept grow in step with the games (7,594 / 15,421 / 31,471 / 63,645 / 97,745 / 131,858 at ⅛, ¼, ½, 1, 1½, 2 shards; 0.049 per kept game throughout). So the 300 MB budget decides how many shards, not a flattening curve.
+- **Document shapes** (bytes per position-in-a-band with its `_id` index, loaded into the tests' local MongoDB 8.0.34, `size + totalIndexSize` after an `fsync`; the same on one and two shards): A, §7 as first written, 577; B, no repeated `fen` / `band` / `san` and moves as arrays, 397; **C, one document per position with the bands inside, 358** (879,586 positions fit in 300 MB). **C is the choice:** smallest, and one read serves all four band chips.
+- **Download:** 1.01 GB in 6 min 55 s (2.44 MB/s); both files' SHA-256 matched Hugging Face's.
+- **Time per shard:** ~7 min download + 45 s count + ~6 min replay + the join.
+- **By band at ≥ 20, two shards:** 14,585 / 36,372 / 50,507 / 30,394.
+
+**Decided for the full import (30 Nov 2026, chunk C onwards):**
+- **About 11 shards at the 20-game threshold, ONE from each of the last 11–12 months** (not neighbours: one shard is half a day). Estimate: ~14.7 million kept games → ~725,000 positions → **~250 MB** in shape C. **Hard stop at the 300 MB budget** (`REFERENCE_DATA_LIMIT_MB`): the script must refuse to publish a bigger set, and the shard count goes down (or the threshold up) if the real number comes out higher.
+- **A move row with few games of its own** (under 10 in that band) is shown as "few games" in the product (chunk F), like the dashboard's small samples.
+- **Disk stays bounded.** The measurement's tables grew ~1 GB per shard (counts and moves keyed by the move text). Chunk C keeps those only for the shard being worked on (its own file, deleted after) and merges into ONE table keyed by (fen, band, uci): measured 201 MB for one shard and 370 MB for two (8.2 and 15.2 million rows), so about 2.2 GB at 11 shards. **Expected peak disk: about 8 GB** (2 shards 2 GB + the working shard's file ~0.8 GB + the merged table ~2.2 GB, twice over while it is rewritten + spill), with ~19 GB free. At most 2 shards on disk; DuckDB at 3 GB.
+- **Data files are never committed:** `data/`, `work/`, `spill/`, `out/` and `*.parquet` / `*.duckdb` are in `.gitignore`.
 
 ---
 
@@ -576,7 +605,7 @@ A follow-up question about the player's own games, answered with the same read-o
   5. **The fallback / thought-steps check** (§17): does `gemini-3.1-flash-lite` accept a conversation holding the main model's thought steps?
   6. **Model switch and re-runs:** `npm run demo:answers` with `GEMINI_MODEL` set to the new model (the model is in the answer cache key), `AI_ENABLED=true`, my Refresh click on the demo report, `npm run snapshot:demo` + `npm run og:image`.
   - Cost estimates from real flash-lite usage (1 report: 5 calls, 12,016 tokens in, 2,045 out; 6 questions: 4.7 calls, 15,022 in, 392 out on average), before thinking tokens: a report $0.03–0.06, a question $0.02–0.04, a worst day of 150 requests about $1.50. NOT measured on 3.8-flash.
-  - The paid-tier wording that was taken out of H1 is also saved as `stage8-chunkH2-later.patch` on my Desktop (not committed).
+  - The paid-tier wording that was taken out of H1 is also saved as `C:\Users\hp\Desktop\blunderprint-review\stage8-chunkH2-later.patch` (not committed, and not reproducible from git: never delete it).
 - Free-tier note: on the free tier Google may use prompts to improve its models. That's fine here, because all the data is public games.
 - When the budget runs out, show cached reports and an honest message. Never show a raw error.
 - **Ops status** (Stage 6 chunk D, `npm run ops:status -- https://blunderprint-api.onrender.com` from `backend/`; `scripts/opsStatus.ts`, `ops/status.ts`): one read-only look at the live system. From the database (`backend/.env`): today's AI budget (used / left, the reset at Pacific midnight in my local time; the limit is the local `.env`'s), the scripted counter, `dataSize + indexSize` against the 120 MB gate and Atlas's 512 MB with the biggest collections, the queue per type (queued / running, oldest queued, running jobs with an expired lease), failed jobs and coach runs of the last 24 h, and visitors at each cap today (counts, never a hash). From the live API: `/api/health` (incl. the deploy's commit) and GET /report per demo player, whose `ai.*` and `ask.suggestions` are Render's real AI state and model (GET /report writes nothing for a frozen demo player: checked 12 Nov 2026, its report has every ribbon, so `withRibbons` doesn't save). Ends with "Needs attention" (AI off or resting, storage ≥ 80% of the gate, expired leases, a job queued > 15 min, stale demo answers, the new-player cap reached, the API or its DB down) or "Nothing needs attention".
@@ -647,7 +676,7 @@ Rules:
       1. "No account? See a real one" (with "DrNykterstein's print · 200 public games" under it and an arrow): the link that carries the print onto the dashboard (`PrintLink`).
       2. "Read what the coach found in it" → the coach report.
       3. The visitor's own games on one line (`PlayerSearch.tsx`): a username field with no box, typed and placeholder text in the rows' serif 20 px (the row's rule is its underline; it darkens on hover and focus), the platform as two words (a real radio group: "Chess.com / Lichess", the chosen one in ink and underlined), and an arrow that is the submit button (named "Show games"). Every target is ≥ 44 px tall. An empty or impossible username is refused in words under the row ("Type a Lichess username first.").
-    - **Two variants were prototyped** (these rows; and a "sentence" version with the demo as one underlined serif line and the form as "Or yours, on Chess.com / Lichess"). The sentence version didn't fit 1280×593 (the username field fell off the screen) and its two paths read as one paragraph; the rows put the demo first with the largest type and fit every size. Stills: `C:\Users\hp\Desktop\ui-pass\hero\v3\` (not in the repo).
+    - **Two variants were prototyped** (these rows; and a "sentence" version with the demo as one underlined serif line and the form as "Or yours, on Chess.com / Lichess"). The sentence version didn't fit 1280×593 (the username field fell off the screen) and its two paths read as one paragraph; the rows put the demo first with the largest type and fit every size. Stills: `C:\Users\hp\Desktop\blunderprint-review\ui-pass\hero\v3\` (not in the repo).
     - **The words are one block (v4):** headline, 24 px, paragraph, 32 px, rows; on wide screens it starts right under the masthead (v3 had a large empty gap there, because the headline was level with the print's top edge).
     - **Both columns start on one line (`--print-top`, `--print-figure`, `--hero-top`, `globals.css`):** from 1280 px the top of the headline's capitals is level with the top of the coach's figure's digits, the right column's first line (measured in the stills: the same pixel row, 77 / 77 at 1920×897 and 61 / 61 at 1280×593). The dive's canvas reads `--print-top` (`getComputedStyle`, passed to `stageBox` as `top`); the headline's margin (`--hero-top`) is a `calc` from the same two values, with offsets measured in stills. It can't be set by script: the words are server-rendered, and moving them after load would be layout shift. **If the figure's markup or the headline's font changes, re-measure the offsets.**
     - **The right column's top is one unit (v4):** the figure, then ONE line with the counter at the print's left edge and the figure's label at its right edge (both mono 14 px in the same 20 px line box, so one baseline: measured, the same pixel rows), then the bracket and the print.
@@ -669,7 +698,7 @@ Rules:
       - **The print is as tall as the screen allows** beside the words: rows 2, 3 or 4 px apart (`stageBox`: 2 on a short laptop, 4 on a 1080 px screen). Under the words (phones) always 2.
       - Beside the words the counter sits over the print's left end, level with the finding's label; on phones it goes under the print, above the caption (the finding takes the 88 px above the print).
       - **The counter is as wide as its final text from the start** (`min-width` in `ch`, the font is mono): while it counted, its growing width moved the name after it, and the load measured CLS 0.0027 at 1280 px. Now 0.0000.
-      - **Three directions were prototyped** (the print as the hero; a typographic one with one game's ribbon under the headline; a board that plays the blunder on the first screen). The third was the clearest about chess but shows the dive's last picture before the dive. Stills, GIFs and the reasons: `C:\Users\hp\Desktop\ui-pass\hero\report.md` (not in the repo).
+      - **Three directions were prototyped** (the print as the hero; a typographic one with one game's ribbon under the headline; a board that plays the blunder on the first screen). The third was the clearest about chess but shows the dive's last picture before the dive. Stills, GIFs and the reasons: `C:\Users\hp\Desktop\blunderprint-review\ui-pass\hero\report.md` (not in the repo).
     - **A (p 0.03–0.30):** the print parts around that game; its line opens into single moves. Caption: "Every row is one game. This is one of them."
     - **B (0.33–0.55):** the strip zooms sideways until one move is a square, with the moves' names under it. "Every mark is one move. This one, with 0:04 on the clock."
     - **C (0.57–0.68):** that brick square grows into the board (the position before the move).
@@ -889,7 +918,7 @@ Deploy at the end of **Stage 0** and keep deploying after every stage. That way,
 | **1. Import + queue** ✅ done 31 Oct 2026 | Job queue (leases, retries, idempotency), Chess.com + Lichess importers, SSE progress, games list with cursor pagination | Type a username, watch games stream in live | Re-import doesn't duplicate; killing the server mid-import resumes after restart; 429 handled |
 | **2. Engine + game review** ✅ done 3 Nov 2026 (5e4ec5d, a27157d, 6cba1ad) | Stockfish worker pool, claim/results API, classification, board + eval graph + move list | "Here are your blunders" on real games | Closed tab loses no work; measured seconds per game written in the README |
 | **3. Patterns dashboard** ✅ done 3 Nov 2026 (a6ab232, 4417b71, d458f56, 54cf13f) | Feature extraction, aggregation pipelines, Blunderprint ribbons + heat board, filters | The dashboard with the signature visual | `.explain()` shows index use for the main queries |
-| **4. The big dataset** ⏸ deferred until after Stage 5 (4 Nov 2026: not enough free disk space on the laptop for the parquet shards). Plan kept: a DuckDB pipeline on the laptop, bullet included, 400-point bands per mover (each move counted in the band of the player who made it), prune locally, publish only the pruned result to Atlas | `import-positions` script, positionStats + openings, "players at your level play…" panel, storage guard | Your move vs. millions of games | Size report inside budget; storage guard evicts correctly in a test |
+| **4. The big dataset** (started 28 Nov 2026. Chunk A, the storage gate measures player data apart from reference data ✅ c1bb501, 02e4290; chunk B, two shards measured locally and the shape, shard count and threshold decided, 30 Nov 2026, §9; then C the full resumable pipeline, D upload, E openings by EPD, F route + panel, G coach tool + prompts v9, H docs). It was deferred on 4 Nov 2026 for lack of disk space. Plan kept: a DuckDB pipeline on the laptop, bullet included, 400-point bands per mover (each move counted in the band of the player who made it), prune locally, publish only the pruned result to Atlas | `import-positions` script, positionStats + openings, "players at your level play…" panel, storage guard | Your move vs. millions of games | Size report inside budget; storage guard evicts correctly in a test |
 | **5. Coach agent** ✅ done 6 Nov 2026 (tools d2c510c; loop + verifier 3af51cb, a0e7f4f; API 7286ca4; overload fix cf4d685; coach page 6a065a5; wrap-up docs) | Tools, loop, verifier, structured output, live trace over SSE, caching | "Coach me" end to end | Verifier tests: a fabricated stat or evidence is caught and repaired or dropped |
 | **6. Ask + guards** (chunk A guards ✅ 11 Nov 2026, 259eca3; chunk B ask backend ✅ 12 Nov 2026, 37d6d0e; chunk C ask UI + demo pre-answers ✅ 12 Nov 2026, 7b869f8, 3fd4384, 877db29; chunk D: ops:status 6d83254, live drills 12 Nov 2026, README rewrite 18 Nov 2026, c11485d) | Follow-up questions, per-IP limits, global AI budget, kill switch, demo players pre-analysed | Recruiter can ask follow-ups safely | Budget exhaustion shows the friendly message; demo players never evicted |
 | **7. Landing + animation pass** ✅ done 7 Nov 2026 (frozen demo players 62c9a96, landing 97cf88e, animation pass c721a72, perf probe + parallel summary 2f2456f, perf fixes in the "perf: no layout shift on the dashboard…" commit) | Landing page, motion polish everywhere, reduced-motion support | The full 60-second demo | Smooth on my laptop with dev tools closed |

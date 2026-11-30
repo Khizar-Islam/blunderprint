@@ -1,0 +1,34 @@
+{
+  "name": "blunderprint-import-positions",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline, on the laptop only: Lichess parquet shards -> position statistics (CLAUDE.md section 9)",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "inspect": "tsx src/inspect.ts",
+    "measure": "tsx src/measure.ts",
+    "sizes": "tsx src/sizes.ts",
+    "test": "tsx --test \"src/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@duckdb/node-api": "1.4.5-r.1",
+    "chess.js": "1.4.0",
+    "mongodb": "7.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "mongodb-memory-server": "^11.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "6.0.3"
+  },
+  "config": {
+    "mongodbMemoryServer": {
+      "version": "8.0.34"
+    }
+  }
+}

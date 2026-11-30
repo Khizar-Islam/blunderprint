@@ -25,6 +25,14 @@ coverage/
 Thumbs.db
 .DS_Store
 
-# Stage 4 parquet shards (never commit)
+# Stage 4, the offline import (scripts/import-positions): data files are never committed.
+# data = downloaded shards, work = the local DuckDB file, spill = what DuckDB writes when a
+# query does not fit in memory, out = reports and the pruned documents.
 scripts/import-positions/data/
+scripts/import-positions/work/
+scripts/import-positions/spill/
+scripts/import-positions/out/
 *.parquet
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp/

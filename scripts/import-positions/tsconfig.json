@@ -1,0 +1,17 @@
+{
+  // Type-check only (tsx runs the scripts). src reaches into ../../backend/src for the FEN
+  // normalization, so that file is checked here too.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": ["node"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}

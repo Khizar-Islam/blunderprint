@@ -28,10 +28,10 @@ export interface Work {
 // Past the limit DuckDB spills to the spill folder instead of failing.
 export const MEMORY_LIMIT = "3GB";
 
-export async function openWork(name = "positions.duckdb", memoryLimit = MEMORY_LIMIT): Promise<Work> {
-  fs.mkdirSync(WORK_DIR, { recursive: true });
+export async function openWork(name = "measure.duckdb", memoryLimit = MEMORY_LIMIT, dir = WORK_DIR): Promise<Work> {
+  fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(SPILL_DIR, { recursive: true });
-  const file = name === ":memory:" ? name : path.join(WORK_DIR, name);
+  const file = name === ":memory:" ? name : path.join(dir, name);
   const db = await DuckDBInstance.create(file, {
     memory_limit: memoryLimit,
     // What doesn't fit in memory goes to disk here, and never more than this.

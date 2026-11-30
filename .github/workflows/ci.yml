@@ -1,7 +1,8 @@
-# CI: on every push and pull request to main, check both packages.
+# CI: on every push and pull request to main, check the three packages.
 #   backend: typecheck + tests (the tests start their own in-memory MongoDB: no secrets, no network
 #            beyond downloading the MongoDB binary once per run)
 #   web:     typecheck + lint + tests
+#   scripts/import-positions: typecheck + tests (DuckDB on tiny files of its own)
 # No job needs a secret, so pull requests from forks run safely with a read-only token.
 name: CI
 
@@ -37,6 +38,32 @@ jobs:
           node-version: 22 # backend/package.json "engines": >=22.13 <23
           cache: npm
           cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  import-positions:
+    name: Position import (typecheck, tests)
+    # The offline import script (scripts/import-positions, Stage 4). Its tests run DuckDB on
+    # tiny parquet files they write themselves: no download, no MongoDB, no secrets.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: scripts/import-positions
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            scripts/import-positions/package-lock.json
+      # The replay imports the backend's FEN normalization (backend/src/chess/fen.ts), which
+      # needs the backend's own chess.js; a test checks both packages have the same version.
+      - run: npm ci
+        working-directory: backend
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

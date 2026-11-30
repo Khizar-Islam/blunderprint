@@ -110,7 +110,8 @@ blunderprint/
 ├─ LICENSE                   (Stage 8 chunk F: the repo's licence, GNU AGPL v3 or later; the official text, unchanged)
 ├─ THIRD_PARTY_NOTICES.md    (Stage 8 chunk F: every ported, bundled or served work with its licence, where it was read, and its notice)
 ├─ .github/workflows/ci.yml  (Stage 8 chunk G: on push and pull request to main; backend typecheck + tests,
-│                             web typecheck + lint + tests; Node 22, no secrets, read-only token)
+│                             web typecheck + lint + tests, and since Stage 4 chunk C the import script's
+│                             typecheck + tests; Node 22, no secrets, read-only token)
 ├─ backend/
 │  ├─ src/
 │  │  ├─ app.ts              (createApp(): middleware order, routes, error handler)
@@ -209,7 +210,10 @@ blunderprint/
                               (DuckDB is 95 MB of node_modules that Render must never install), §9.
                               src/: config.ts plies / bands / thresholds, sql.ts the DuckDB counting, replay.ts move
                               sequences → positions (uses backend/src/chess/fen.ts), pipeline.ts the local tables,
-                              shapes.ts the document shapes; inspect.ts, measure.ts, sizes.ts the chunk B scripts.
+                              shapes.ts the document shapes; inspect.ts, measure.ts, sizes.ts the chunk B scripts;
+                              chunk C, the full build: shards.ts which shards, download.ts fetch + checksum + resume,
+                              build.ts one shard into the merged table (all or nothing), run.ts `npm run positions`,
+                              final.ts `npm run final` the finished set and its real size.
                               data/ work/ spill/ out/ are gitignored: data files are never committed)
 ```
 
@@ -485,6 +489,38 @@ answers: { playerId, questionKey, question, analysedGamesHash, promptVersion, mo
 - **A move row with few games of its own** (under 10 in that band) is shown as "few games" in the product (chunk F), like the dashboard's small samples.
 - **Disk stays bounded.** The measurement's tables grew ~1 GB per shard (counts and moves keyed by the move text). Chunk C keeps those only for the shard being worked on (its own file, deleted after) and merges into ONE table keyed by (fen, band, uci): measured 201 MB for one shard and 370 MB for two (8.2 and 15.2 million rows), so about 2.2 GB at 11 shards. **Expected peak disk: about 8 GB** (2 shards 2 GB + the working shard's file ~0.8 GB + the merged table ~2.2 GB, twice over while it is rewritten + spill), with ~19 GB free. At most 2 shards on disk; DuckDB at 3 GB.
 - **Data files are never committed:** `data/`, `work/`, `spill/`, `out/` and `*.parquet` / `*.duckdb` are in `.gitignore`.
+
+**The full local build (chunk C, built and run 30 Nov 2026; nothing uploaded yet).** `npm run positions` then `npm run final`, both in `scripts/import-positions`.
+
+- **One shard at a time** (`run.ts`, `build.ts`):
+  1. **Download** (`download.ts`): the dataset's own listing gives each file's size and SHA-256. A file already there with that checksum isn't fetched again; a download goes to `<name>.part`, continues where it stopped (an HTTP Range request), and only gets its name once the checksum matches.
+  2. **Count and replay** in the shard's OWN DuckDB file (`work\shard-<name>.duckdb`), with chunk B's code. Killed here, the next run continues the replay from the sequences already played.
+  3. **Merge in ONE transaction** in `work\positions.duckdb`: the table `merged` (fen, band, uci → w, d, l) is rewritten with the shard added, and the shard's row goes into `shards` (the import log). Killed before the commit, nothing of the shard is in; after it, the shard is never counted again.
+  4. The shard's file and its parquet are deleted. One DuckDB file is open at a time.
+- **It stops itself** (`Stop`, exit code 2) when a shard would take the set past 300 MB (checked inside the transaction, at 358 bytes per position; the shard is not added), when the disk has under 4 GB free, or the machine under 500 MB of free memory.
+- **Which shards** (`shards.ts`, 21 files): one ~1 GB shard from each of 2025-01 … 2025-09 (never a month's last day), and for 2024-11 and 2024-12, which the dataset stores as ~170 MB files (385 and 411 of them), six in a row each, so about one day of play per month.
+- **Tests** (`build.test.ts`, on tiny parquet files; in CI since this chunk): two shards add up and are logged once; a crash at each of the four stages of each shard, then a rerun, gives the identical tables; a shard that would pass the budget is not added.
+- **Kill test on a real shard** (2025-06 #32): killed mid-replay (3,000,000 of 9,557,954 played; the next run played exactly the other 6,557,954), killed again during the merge, then left alone. Result identical to chunk B's uninterrupted measurement of that shard: 8,606,439 rows, 21,816,319 counted moves, 0 rows differing either way, 67,930 positions.
+
+**The final local set** (`out/final.json`):
+
+| | |
+|---|---|
+| Shards / games read / kept | 21 / 15,468,611 / 15,216,519 (98.4%) |
+| Distinct sequences replayed / refused | 108,804,747 / 0 |
+| Rows in `merged` (position, band, move) | 64,905,787 |
+| Positions (in a band) with ≥ 20 games | **725,181** in **356,930 documents** (shape C) |
+| By band | 85,102 / 206,728 / 275,126 / 158,225 |
+| Moves kept (top 8) | 4,501,409 (6.21 per position) |
+| Share of all counted moves those positions cover | 68.4% |
+| **Size in MongoDB** (`size + totalIndexSize`, local MongoDB 8.0.34) | **246.8 MB** (documents 232.0 + `_id` index 14.9) of the 300 MB budget |
+| Bytes per position | 357 (the estimate used 358: 247.6 MB) |
+
+- **Still linear:** 0.0477 positions per kept game at 21 files (0.049 at two). More games would add positions at the same rate; the budget is what stops at 11 months.
+- **Time:** 152.7 minutes for the whole run on my laptop, in my own cmd window (13–16 minutes per 1 GB shard, download included; a 170 MB shard still takes 4.4–6.3 minutes, growing with the table, because every merge rewrites the whole of it). Free memory never under 8.2 GB at a shard's end, disk free never under 18.3 GB. `positions.duckdb` ended at 3.1 GB (the estimate was 2.2).
+- **Run it from a plain cmd window, not from Claude Code:** Claude Code's own low-memory guard killed the run once (at 13:06, during shard 3's merge). Nothing was lost; the same command continued from that shard.
+- **The pruning needs its own DuckDB settings** (`prunedRows`, build.ts): on the full table the one-query form, and then even its first step, ran out of the 3 GB. It is now three steps (totals → a ranking keeps each position's top 8 → lists), with 4 threads and `preserve_insertion_order = false`; each step takes under a minute.
+- **The 246.8 MB is the LOCAL MongoDB's figure.** Atlas should count the same documents the same way, but that is only known after the upload (chunk D): its first check is the collection's real `size + totalIndexSize` against the budget.
 
 ---
 
@@ -918,7 +954,7 @@ Deploy at the end of **Stage 0** and keep deploying after every stage. That way,
 | **1. Import + queue** ✅ done 31 Oct 2026 | Job queue (leases, retries, idempotency), Chess.com + Lichess importers, SSE progress, games list with cursor pagination | Type a username, watch games stream in live | Re-import doesn't duplicate; killing the server mid-import resumes after restart; 429 handled |
 | **2. Engine + game review** ✅ done 3 Nov 2026 (5e4ec5d, a27157d, 6cba1ad) | Stockfish worker pool, claim/results API, classification, board + eval graph + move list | "Here are your blunders" on real games | Closed tab loses no work; measured seconds per game written in the README |
 | **3. Patterns dashboard** ✅ done 3 Nov 2026 (a6ab232, 4417b71, d458f56, 54cf13f) | Feature extraction, aggregation pipelines, Blunderprint ribbons + heat board, filters | The dashboard with the signature visual | `.explain()` shows index use for the main queries |
-| **4. The big dataset** (started 28 Nov 2026. Chunk A, the storage gate measures player data apart from reference data ✅ c1bb501, 02e4290; chunk B, two shards measured locally and the shape, shard count and threshold decided, 30 Nov 2026, §9; then C the full resumable pipeline, D upload, E openings by EPD, F route + panel, G coach tool + prompts v9, H docs). It was deferred on 4 Nov 2026 for lack of disk space. Plan kept: a DuckDB pipeline on the laptop, bullet included, 400-point bands per mover (each move counted in the band of the player who made it), prune locally, publish only the pruned result to Atlas | `import-positions` script, positionStats + openings, "players at your level play…" panel, storage guard | Your move vs. millions of games | Size report inside budget; storage guard evicts correctly in a test |
+| **4. The big dataset** (started 28 Nov 2026. Chunk A, the storage gate measures player data apart from reference data ✅ c1bb501, 02e4290; chunk B, two shards measured locally and the shape, shard count and threshold decided, 30 Nov 2026 ✅ 10f49da, §9; chunk C, the full resumable local build: 21 shard files over 11 months, 15.2 million games, 725,181 positions, 246.8 MB measured in a local MongoDB, built and run 30 Nov 2026, nothing uploaded; then D upload, E openings by EPD, F route + panel, G coach tool + prompts v9, H docs). It was deferred on 4 Nov 2026 for lack of disk space. Plan kept: a DuckDB pipeline on the laptop, bullet included, 400-point bands per mover (each move counted in the band of the player who made it), prune locally, publish only the pruned result to Atlas | `import-positions` script, positionStats + openings, "players at your level play…" panel, storage guard | Your move vs. millions of games | Size report inside budget; storage guard evicts correctly in a test |
 | **5. Coach agent** ✅ done 6 Nov 2026 (tools d2c510c; loop + verifier 3af51cb, a0e7f4f; API 7286ca4; overload fix cf4d685; coach page 6a065a5; wrap-up docs) | Tools, loop, verifier, structured output, live trace over SSE, caching | "Coach me" end to end | Verifier tests: a fabricated stat or evidence is caught and repaired or dropped |
 | **6. Ask + guards** (chunk A guards ✅ 11 Nov 2026, 259eca3; chunk B ask backend ✅ 12 Nov 2026, 37d6d0e; chunk C ask UI + demo pre-answers ✅ 12 Nov 2026, 7b869f8, 3fd4384, 877db29; chunk D: ops:status 6d83254, live drills 12 Nov 2026, README rewrite 18 Nov 2026, c11485d) | Follow-up questions, per-IP limits, global AI budget, kill switch, demo players pre-analysed | Recruiter can ask follow-ups safely | Budget exhaustion shows the friendly message; demo players never evicted |
 | **7. Landing + animation pass** ✅ done 7 Nov 2026 (frozen demo players 62c9a96, landing 97cf88e, animation pass c721a72, perf probe + parallel summary 2f2456f, perf fixes in the "perf: no layout shift on the dashboard…" commit) | Landing page, motion polish everywhere, reduced-motion support | The full 60-second demo | Smooth on my laptop with dev tools closed |

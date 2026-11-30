@@ -24,6 +24,14 @@ export const MIN_POSITION_GAMES = 20;
 // Moves kept per position, most played first. `total` still counts every game.
 export const TOP_MOVES = 8;
 
+// The budget of the reference data in Atlas (the API's REFERENCE_DATA_LIMIT_MB): the build
+// stops before the set would pass it.
+export const REFERENCE_BUDGET_MB = 300;
+// What one kept position (in a band) weighs in Atlas in the chosen document shape, its _id
+// index included: measured in chunk B, the same on one and two shards (sizes.ts, shape C).
+// The running estimate uses it; `npm run final` measures the real documents.
+export const BYTES_PER_POSITION = 358;
+
 // Each shard's games are dealt into this many equal parts by a hash of the game's URL, so the
 // measurement can ask "what would half a shard have given?" without reading the shard again.
 export const PARTS = 8;

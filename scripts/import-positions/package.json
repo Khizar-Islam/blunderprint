@@ -12,6 +12,8 @@
     "inspect": "tsx src/inspect.ts",
     "measure": "tsx src/measure.ts",
     "sizes": "tsx src/sizes.ts",
+    "positions": "tsx src/run.ts",
+    "final": "tsx src/final.ts",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },

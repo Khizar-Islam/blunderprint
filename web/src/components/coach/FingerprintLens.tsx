@@ -30,7 +30,10 @@ export function FingerprintLens({
   active: number | null; // the lit evidence index (from a hovered board or row)
   onActive: (index: number | null) => void;
 }) {
-  const { ref, shown: drawn, reduced } = useReveal<SVGSVGElement>(0.6);
+  // Revealed as soon as ANY of it is in view (threshold 0, was 0.6). An answer card grows after
+  // its one scroll into view, which can leave the lens just under a higher threshold at the fold:
+  // blank until the visitor scrolls (1 Dec 2026, 57% in view). With 0 it can't be stranded.
+  const { ref, shown: drawn, reduced } = useReveal<SVGSVGElement>(0);
   const rows = lensRows(evidence);
   if (rows.length === 0) return null; // a report saved before the lens existed
   const plies = lensPlies(rows);

@@ -2,7 +2,8 @@
 #   backend: typecheck + tests (the tests start their own in-memory MongoDB: no secrets, no network
 #            beyond downloading the MongoDB binary once per run)
 #   web:     typecheck + lint + tests
-#   scripts/import-positions: typecheck + tests (DuckDB on tiny files of its own)
+#   scripts/import-positions: typecheck + tests (DuckDB on tiny files of its own, and its own
+#            in-memory MongoDB)
 # No job needs a secret, so pull requests from forks run safely with a read-only token.
 name: CI
 
@@ -45,7 +46,8 @@ jobs:
   import-positions:
     name: Position import (typecheck, tests)
     # The offline import script (scripts/import-positions, Stage 4). Its tests run DuckDB on
-    # tiny parquet files they write themselves: no download, no MongoDB, no secrets.
+    # tiny parquet files they write themselves, and the upload against their own in-memory
+    # MongoDB (downloaded once per run, like the backend's): no dataset, no Atlas, no secrets.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

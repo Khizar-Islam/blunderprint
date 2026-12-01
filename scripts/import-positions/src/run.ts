@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { MIN_POSITION_GAMES, REFERENCE_BUDGET_MB } from "./config.js";
+import { ArgError, countFlag, rejectUnknownFlags } from "./args.js";
 import { Stop, buildShard, closeMain, freeDiskGb, guard, isDone, openMain, totals } from "./build.js";
 import { ensureShard } from "./download.js";
 import { DATA_DIR, OUT_DIR, WORK_DIR } from "./paths.js";
@@ -17,11 +18,16 @@ import { PLAN, localName } from "./shards.js";
 // simply be started again, when the set would pass the budget, the disk has under 4 GB free
 // or Windows is nearly out of memory. Local files only: nothing here talks to MongoDB.
 
-const flag = (name: string) => {
-  const i = process.argv.indexOf(`--${name}`);
-  return i > 0 ? Number(process.argv[i + 1]) : Infinity;
-};
-const stopAfter = flag("stop-after");
+// A wrong flag stops here (exit code 1): it must never mean "run everything".
+let stopAfter: number;
+try {
+  rejectUnknownFlags(process.argv.slice(2), ["stop-after"]);
+  stopAfter = countFlag(process.argv.slice(2), "stop-after", Infinity);
+} catch (err) {
+  if (!(err instanceof ArgError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
 const started = Date.now();
 const minutes = (ms: number) => `${(ms / 60_000).toFixed(1)} min`;
 const stamp = () => new Date().toTimeString().slice(0, 8);

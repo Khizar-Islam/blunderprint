@@ -6,7 +6,9 @@ import { BANDS, type Band } from "./config.js";
 
 export interface PrunedMove {
   uci: string;
-  san: string;
+  // Only chunk B's measurement carries it (shape A). The full build stores no SAN: it is
+  // worked out from the position and the UCI move when a position is read.
+  san?: string;
   w: number;
   d: number;
   l: number;
@@ -27,7 +29,7 @@ export const positionId = (fen: string, band: Band) => `${fen}|${band}`;
 // five field names.
 export function shapeA(r: PrunedRow) {
   const band = BANDS[r.band]!;
-  return { _id: positionId(r.fen, band), fen: r.fen, band, total: r.total, moves: r.moves.map(({ uci, san, w, d, l }) => ({ uci, san, w, d, l })) };
+  return { _id: positionId(r.fen, band), fen: r.fen, band, total: r.total, moves: r.moves.map(({ uci, san = "", w, d, l }) => ({ uci, san, w, d, l })) };
 }
 
 // B: nothing stored twice. fen and band are read back from _id; san is left out (the route

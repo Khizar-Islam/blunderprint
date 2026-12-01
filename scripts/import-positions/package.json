@@ -14,6 +14,7 @@
     "sizes": "tsx src/sizes.ts",
     "positions": "tsx src/run.ts",
     "final": "tsx src/final.ts",
+    "upload": "tsx --env-file=../../backend/.env src/upload.ts",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },

@@ -255,7 +255,7 @@ export async function prunedRows(conn: DuckDBConnection, min = MIN_POSITION_GAME
     where place <= ${top}`);
   const rows = await query(
     conn,
-    `select k.fen, k.band, k.total, list({ uci: m.uci, san: '', w: m.w, d: m.d, l: m.l } order by m.w + m.d + m.l desc, m.uci) as moves
+    `select k.fen, k.band, k.total, list({ uci: m.uci, w: m.w, d: m.d, l: m.l } order by m.w + m.d + m.l desc, m.uci) as moves
      from kept k join kept_moves m on m.fen = k.fen and m.band = k.band
      group by k.fen, k.band, k.total order by k.fen, k.band`,
   );

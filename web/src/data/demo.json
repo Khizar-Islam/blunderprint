@@ -1,9 +1,9 @@
 {
   "platform": "lichess",
   "username": "DrNykterstein",
-  "takenAt": "2026-11-20T13:26:31.224Z",
+  "takenAt": "2026-12-01T16:03:00.845Z",
   "lastImportedAt": "2026-11-06T08:45:38.673Z",
-  "reportGeneratedAt": "2026-11-20T08:10:15.696Z",
+  "reportGeneratedAt": "2026-12-01T15:47:17.672Z",
   "analysedGames": 200,
   "notes": [
     {
@@ -34,8 +34,8 @@
           "clockBucket": "over50",
           "clockLeftSeconds": 43.07,
           "opening": {
-            "eco": "B27",
-            "name": "Sicilian Defense: Hyperaccelerated Dragon"
+            "eco": "B35",
+            "name": "Sicilian Defense: Accelerated Dragon, Modern Bc4 Variation"
           }
         },
         "playedUci": "f4e5",
@@ -57,26 +57,26 @@
         "errors": 80
       },
       "evidence": {
-        "gameId": "6ae4e9925599b736e9db138e",
-        "ply": 93,
-        "moveNumber": 47,
+        "gameId": "6ae4e9925599b736e9db1397",
+        "ply": 117,
+        "moveNumber": 59,
         "kind": "blunder",
-        "played": "Nd4",
-        "betterMove": "Kd3",
-        "winPctLost": 49.4,
-        "fen": "6k1/7p/8/8/1B2r3/P3pN1P/4K3/8 w - -",
+        "played": "Ke3",
+        "betterMove": "Ke2",
+        "winPctLost": 60.3,
+        "fen": "8/R3b3/4k1p1/5p1p/5P1P/5KP1/8/8 w - -",
         "facts": {
           "speed": "bullet",
           "phase": "endgame",
           "clockBucket": "under10",
-          "clockLeftSeconds": 4.46,
+          "clockLeftSeconds": 4.3,
           "opening": {
-            "eco": "A00",
-            "name": "Anderssen's Opening"
+            "eco": "A50",
+            "name": "Queen's Indian Accelerated"
           }
         },
-        "playedUci": "f3d4",
-        "betterUci": "e2d3",
+        "playedUci": "f3e3",
+        "betterUci": "f3e2",
         "color": "white"
       }
     },
@@ -94,35 +94,35 @@
         "errors": 23
       },
       "evidence": {
-        "gameId": "6ae4e9a55599b736e9db1420",
-        "ply": 74,
-        "moveNumber": 37,
+        "gameId": "6ae4e99e5599b736e9db13e7",
+        "ply": 48,
+        "moveNumber": 24,
         "kind": "blunder",
-        "played": "Kg6",
-        "betterMove": "h5",
-        "winPctLost": 32.5,
-        "fen": "8/pp3k1p/2p5/3p2b1/3Nb1p1/8/PPP2K2/6R1 b - -",
+        "played": "Qa3",
+        "betterMove": "Qb4",
+        "winPctLost": 28.2,
+        "fen": "r4rk1/4ppb1/bn1pN1p1/2q3Pp/p3P2P/1Pp1BP1B/P1P2R2/1K1RQ3 b - -",
         "facts": {
           "speed": "bullet",
-          "phase": "endgame",
-          "clockBucket": "under10",
-          "clockLeftSeconds": 3.34,
+          "phase": "middlegame",
+          "clockBucket": "over50",
+          "clockLeftSeconds": 35.79,
           "opening": {
             "eco": "B06",
-            "name": "Modern Defense"
+            "name": "Modern Defense: Standard Defense"
           }
         },
-        "playedUci": "f7g6",
-        "betterUci": "h7h5",
+        "playedUci": "c5a3",
+        "betterUci": "c5b4",
         "color": "black"
       }
     }
   ],
   "dive": {
     "note": 1,
-    "sentence": "In these positions, rook and knight moves such as Re3 and Nd4 cost 58.7 and 49.4 win-chance points.",
-    "figure": "49.4 win-chance points",
-    "sans": ["a3","g6","h3","Bg7","Nf3","c5","Nc3","Nc6","Na2","d5","Nh2","e5","e3","f5","b4","Be6","bxc5","Qe7","Rb1","Nf6","d4","Ne4","Nf3","O-O","Nb4","f4","Nxc6","bxc6","Rb3","fxe3","Bxe3","exd4","Nxd4","Bd7","Be2","Nxc5","Rc3","Ne4","Rd3","c5","Nf3","d4","O-O","Bb5","Bc1","Nc3","Rxc3","Bxe2","Re3","Qxe3","fxe3","Bxd1","Rxd1","Rad8","e4","c4","e5","d3","cxd3","cxd3","Be3","Rfe8","Bxa7","Bxe5","Kf1","Bf4","Bc5","d2","Bb4","Rd3","Nxd2","Red8","Ke2","Re3+","Kf2","g5","Rb1","Red3","Nf3","Re3","g3","Rde8","gxf4","Re2+","Kf1","gxf4","Re1","R2e3","Rxe3","fxe3","Ke2","Re4","Nd4","Re6","Nxe6","Kf7","Nf4","h5","Kxe3","h4","Kf3","Kf6","Kg4","Ke5","Kxh4","Ke4","Kh5","Kd4","Kg6","Kc4","h4","Kb3","h5","Ka4","h6","Kb3","h7","Ka4","h8=Q","Kb3","Qd4","Ka4","Nd5","Kb5","Qd3+","Ka4","Qc3"]
+    "sentence": "In positions like move 59 with under 10 percent of your clock left, playing Ke3 lost 60.3 win-chance points.",
+    "figure": "60.3 win-chance points",
+    "sans": ["d4","Nf6","c4","b6","Nf3","Bb7","g3","g6","Bg2","Bg7","O-O","O-O","h3","d6","d5","b5","Nc3","bxc4","Nd2","c6","Nxc4","cxd5","Nxd5","Nxd5","Bxd5","Bxd5","Qxd5","Nd7","Be3","Nf6","Qd3","Rc8","Rac1","d5","Na5","Qxa5","a3","e6","b4","Qd8","Bxa7","Ne4","Kg2","Nc3","Bc5","d4","Bxf8","Qxf8","e3","e5","exd4","exd4","Rfe1","Qd6","Rc2","h5","h4","Qd5+","Qf3","Qb3","Rd2","Qxa3","Re7","Rf8","Rb7","Qb3","b5","Qc4","b6","Qd5","Qxd5","Nxd5","Rd3","Rc8","Rb3","Rd8","Rc7","Nxb6","Rxb6","d3","Rb1","d2","Rd1","Bf6","Rc2","Re8","Rcxd2","Kg7","Rd7","Re6","R1d3","Be7","Rf3","f6","Re3","Kf7","Rxe6","Kxe6","Rd3","Kf7","Re3","Bd6","Re2","Be7","f4","Bd6","Kf3","Be7","Rd2","f5","Rc2","Bf6","Ra2","Be7","Ra7","Ke6","Ke3","Kf7","Kd4","Ke6","Ra6+","Kf7","Ke5","Bf6+","Rxf6+","Kg7","Ke6","g5"]
   },
   "ribbons": [
     {"gameId":"6ae4e9925599b736e9db138b","playedAt":"2026-10-14T18:10:02.854Z","color":"white","result":"win","speed":"blitz","classes":"gggggggigggggggggggggggigigggggiggggggmiggggiigggiggigxggggigxggxxxggxgggggggggiggggggggggg"},

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CoachEvidence } from "@/lib/api";
 import { factsLine, fenAfterMove, moveCaption, uciSquares } from "@/lib/coach";
 import { useMountWhenNear } from "@/lib/useMountWhenNear";
+import { arrowOf, ADJACENT_TINT_PCT, EVIDENCE_ARROW, isAdjacentMove } from "../boardArrow";
 import { Board } from "../review/Board";
 import { TEXT } from "../review/classes";
 
@@ -37,26 +38,18 @@ type Phase = "hidden" | "before" | "played" | "back" | "better";
 
 const fullFen = (fen: string) => (fen.split(" ").length === 4 ? `${fen} 0 1` : fen);
 
-// A square's centre in the board's 8 × 8 units, from the viewer's side.
-function centre(square: string, orientation: "white" | "black") {
-  const file = square.charCodeAt(0) - 97;
-  const rank = Number(square[1]) - 1;
-  return orientation === "white" ? { x: file + 0.5, y: 7 - rank + 0.5 } : { x: 7 - file + 0.5, y: rank + 0.5 };
-}
+// The end square of a one-square move is tinted in its arrow's colour (boardArrow.ts): the same
+// palette colours as the arrows, as CSS (a square's background, so var() works here).
+const TINT = {
+  played: `color-mix(in oklab, var(--color-mistake) ${ADJACENT_TINT_PCT}%, transparent)`,
+  better: `color-mix(in oklab, var(--color-best) ${ADJACENT_TINT_PCT}%, transparent)`,
+};
 
 function Arrow({ uci, color, orientation, draw, reduced }: { uci: string | null; color: string; orientation: "white" | "black"; draw: boolean; reduced: boolean }) {
-  const sq = uciSquares(uci);
-  if (!sq) return null;
-  const a = centre(sq.from, orientation);
-  const b = centre(sq.to, orientation);
-  const len = Math.hypot(b.x - a.x, b.y - a.y);
-  const ux = (b.x - a.x) / len;
-  const uy = (b.y - a.y) / len;
-  // Stop short of the centre so the head sits inside the target square.
-  const tip = { x: b.x - ux * 0.18, y: b.y - uy * 0.18 };
-  const base = { x: tip.x - ux * 0.42, y: tip.y - uy * 0.42 };
-  const side = { x: -uy * 0.24, y: ux * 0.24 };
-  const head = `${tip.x},${tip.y} ${base.x + side.x},${base.y + side.y} ${base.x - side.x},${base.y - side.y}`;
+  if (!uci || !uciSquares(uci)) return null;
+  // The head stops short of the centre so it sits inside the target square; a one-square move
+  // starts at the square's edge instead (boardArrow.ts).
+  const { A: a, base, head } = arrowOf(uci, orientation, EVIDENCE_ARROW);
   const shown = draw || reduced;
   // The shaft draws itself with a dash the length of the line (pathLength 1, offset 1 → 0) and
   // the head fades in as it arrives: CSS transitions on the styles, so the arrow ends drawn even
@@ -134,6 +127,17 @@ export function EvidenceBoard({
 
   const shownPhase: Phase = reduced ? "better" : phase;
   const position = shownPhase === "played" && after ? after : before;
+  // A one-square move's end square, tinted while its arrow is drawn (transparent before, so the
+  // colour fades in under the piece).
+  const playedDrawn = shownPhase !== "hidden" && shownPhase !== "before";
+  const betterDrawn = shownPhase === "better";
+  const tints: Record<string, string> = {};
+  const playedSq = isAdjacentMove(evidence.playedUci) ? uciSquares(evidence.playedUci) : null;
+  const betterSq = isAdjacentMove(evidence.betterUci) ? uciSquares(evidence.betterUci) : null;
+  if (playedSq) tints[playedSq.to] = playedDrawn ? TINT.played : "transparent";
+  // The better move never ends on the played move's square with the same piece, but another
+  // piece's could: the better move's colour then wins once it is drawn.
+  if (betterSq && (betterDrawn || !tints[betterSq.to])) tints[betterSq.to] = betterDrawn ? TINT.better : "transparent";
   const caption = moveCaption(evidence);
   const facts = factsLine(evidence);
 
@@ -151,14 +155,15 @@ export function EvidenceBoard({
             orientation={orientation}
             animationMs={SLIDE_MS}
             showCoordinates={false}
+            tints={tints}
             label={`Position before ${caption.move.toLowerCase()} ${caption.played}, with arrows for the move played and the better move`}
           />
         ) : (
           <div className="aspect-square w-full" aria-hidden="true" />
         )}
         <svg viewBox="0 0 8 8" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
-          <Arrow uci={evidence.playedUci} color={RUST} orientation={orientation} draw={shownPhase !== "hidden" && shownPhase !== "before"} reduced={reduced} />
-          <Arrow uci={evidence.betterUci} color={TEAL} orientation={orientation} draw={shownPhase === "better"} reduced={reduced} />
+          <Arrow uci={evidence.playedUci} color={RUST} orientation={orientation} draw={playedDrawn} reduced={reduced} />
+          <Arrow uci={evidence.betterUci} color={TEAL} orientation={orientation} draw={betterDrawn} reduced={reduced} />
         </svg>
       </div>
       <figcaption className="flex flex-col gap-1">

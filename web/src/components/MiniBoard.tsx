@@ -5,18 +5,15 @@
 //
 // `fen` null: an empty board. `mark`: a square tinted brick (an error landed there, but its
 // position isn't known here).
+//
+// A move to the next square (a king step, a pawn push) also tints its end square in the arrow's
+// colour, and its arrow starts at the square's edge: boardArrow.ts has the rule and the reason.
+import { arrowOf, boardXY, isAdjacentMove, type Side } from "./boardArrow";
+
+export { arrowOf, boardXY, type Side };
 
 const RUST = "#D9772B"; // hex, not CSS variables: these are SVG attributes
 const TEAL = "#3E7C74";
-
-export type Side = "white" | "black";
-
-// A square's column and row (0–7 from the top left) as `side` sees the board.
-export function boardXY(square: string, side: Side): { x: number; y: number } {
-  const file = square.charCodeAt(0) - 97;
-  const rank = Number(square[1]) - 1;
-  return side === "white" ? { x: file, y: 7 - rank } : { x: 7 - file, y: rank };
-}
 
 // The pieces of a FEN's first field, placed as `side` sees them. name: "wK", "bN" … (the file
 // names in public/pieces/).
@@ -41,21 +38,6 @@ export function piecesOf(fen: string, side: Side): { name: string; x: number; y:
 export const PIECE_NAMES = ["wK", "wQ", "wR", "wB", "wN", "wP", "bK", "bQ", "bR", "bB", "bN", "bP"] as const;
 export const pieceSrc = (name: string) => `/pieces/${name}.svg`;
 
-// An arrow from a UCI move's start square to its end square, in board units (0–8).
-export function arrowOf(uci: string, side: Side) {
-  const a = boardXY(uci.slice(0, 2), side);
-  const b = boardXY(uci.slice(2, 4), side);
-  const A = { x: a.x + 0.5, y: a.y + 0.5 };
-  const B = { x: b.x + 0.5, y: b.y + 0.5 };
-  const len = Math.hypot(B.x - A.x, B.y - A.y) || 1;
-  const ux = (B.x - A.x) / len;
-  const uy = (B.y - A.y) / len;
-  const tip = { x: B.x - ux * 0.16, y: B.y - uy * 0.16 };
-  const base = { x: tip.x - ux * 0.46, y: tip.y - uy * 0.46 };
-  const s = { x: -uy * 0.27, y: ux * 0.27 };
-  return { A, base, head: `${tip.x},${tip.y} ${base.x + s.x},${base.y + s.y} ${base.x - s.x},${base.y - s.y}` };
-}
-
 const UCI = /^[a-h][1-8][a-h][1-8]/;
 
 function Arrow({ uci, side, color }: { uci: string | null | undefined; side: Side; color: string }) {
@@ -67,6 +49,13 @@ function Arrow({ uci, side, color }: { uci: string | null | undefined; side: Sid
       <polygon points={head} fill={color} />
     </g>
   );
+}
+
+// Literal class names (bg-mistake/45, bg-best/45: boardArrow.ts ADJACENT_TINT_PCT), so Tailwind sees them.
+function Tint({ uci, side, className }: { uci: string | null | undefined; side: Side; className: string }) {
+  if (!uci || !isAdjacentMove(uci)) return null;
+  const to = boardXY(uci.slice(2, 4), side);
+  return <div className={`absolute h-[12.5%] w-[12.5%] ${className}`} style={{ left: `${to.x * 12.5}%`, top: `${to.y * 12.5}%` }} />;
 }
 
 export function MiniBoard({
@@ -94,6 +83,9 @@ export function MiniBoard({
         ))}
       </div>
       {marked && <div className="absolute h-[12.5%] w-[12.5%] bg-blunder/80" style={{ left: `${marked.x * 12.5}%`, top: `${marked.y * 12.5}%` }} />}
+      {/* Under the pieces: the end square of a one-square move, in its arrow's colour. */}
+      <Tint uci={playedUci} side={side} className="bg-mistake/45" />
+      <Tint uci={betterUci} side={side} className="bg-best/45" />
       {pieces.map((p) => (
         // Plain <img>: 12 tiny cached files; next/image would only add a wrapper and a loader.
         // eslint-disable-next-line @next/next/no-img-element

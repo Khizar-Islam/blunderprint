@@ -1,6 +1,7 @@
 "use client";
 
 import { useReducedMotion } from "motion/react";
+import type { CSSProperties } from "react";
 import { Chessboard } from "react-chessboard";
 import type { MoveClass } from "@/lib/api";
 import { isError } from "./classes";
@@ -49,6 +50,7 @@ export function Board({
   id = "review-board",
   animationMs = 180,
   showCoordinates = true,
+  tints,
   label,
 }: {
   fen: string;
@@ -61,14 +63,18 @@ export function Board({
   animationMs?: number;
   // Off on the coach's small evidence boards, where they'd crowd the squares.
   showCoordinates?: boolean;
+  // Extra square backgrounds (a CSS colour each), under the pieces: the coach's evidence boards
+  // tint the end square of a one-square move. A square whose colour changes fades to it.
+  tints?: Record<string, string>;
   // What a screen reader hears for the board, e.g. "Position after 18. Nxe5".
   label: string;
 }) {
   // Pieces slide between positions, except for visitors who asked for less motion.
   const reduced = useReducedMotion();
-  const squareStyles = lastMove
+  const squareStyles: Record<string, CSSProperties> = lastMove
     ? { [lastMove.from]: { background: tint(lastMove.cls) }, [lastMove.to]: { background: tint(lastMove.cls) } }
     : {};
+  for (const [square, background] of Object.entries(tints ?? {})) squareStyles[square] = { background, transition: reduced ? "none" : "background-color 300ms ease-out" };
 
   return (
     <div className="aspect-square w-full overflow-hidden rounded-sm" role="img" aria-label={label}>

@@ -391,6 +391,9 @@ function Stage({ at, className }: { at?: number; className: string }) {
         const u = S / 8;
         style("mover", { transform: `translate3d(${((TO.x - FROM.x) * u * ph.slide).toFixed(2)}px, ${((TO.y - FROM.y) * u * ph.slide).toFixed(2)}px, 0)` });
       }
+      // A one-square move's end square, tinted with its arrow (boardArrow.ts).
+      style("rustTint", { opacity: ph.played.toFixed(3) });
+      style("tealTint", { opacity: ph.better.toFixed(3) });
       style("rustLine", { strokeDashoffset: (1 - ph.played).toFixed(3) });
       style("rustHead", { opacity: seg(ph.played, 0.8, 1).toFixed(3) });
       style("tealLine", { strokeDashoffset: (1 - ph.better).toFixed(3) });
@@ -586,6 +589,13 @@ function Stage({ at, className }: { at?: number; className: string }) {
             <div key={i} className={(Math.floor(i / 8) + i) % 2 === 0 ? "bg-square-light" : "bg-square-dark"} />
           ))}
         </div>
+        {/* Under the pieces: the end square of a one-square move, in its arrow's colour. */}
+        {RUST_ARROW?.adjacent && (
+          <div data-el="rustTint" className="absolute h-[12.5%] w-[12.5%] bg-mistake/45" style={{ left: `${RUST_ARROW.to.x * 12.5}%`, top: `${RUST_ARROW.to.y * 12.5}%`, opacity: 0 }} />
+        )}
+        {TEAL_ARROW?.adjacent && (
+          <div data-el="tealTint" className="absolute h-[12.5%] w-[12.5%] bg-best/45" style={{ left: `${TEAL_ARROW.to.x * 12.5}%`, top: `${TEAL_ARROW.to.y * 12.5}%`, opacity: 0 }} />
+        )}
         {pieces &&
           PIECES.map((pc) => {
             const mover = !!FROM && pc.x === FROM.x && pc.y === FROM.y;

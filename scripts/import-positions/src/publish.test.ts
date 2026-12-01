@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import net from "node:net";
 import { after, before, beforeEach, test } from "node:test";
 import { DuckDBInstance } from "@duckdb/node-api";
-import { MongoClient, MongoNetworkError, MongoServerError, type Collection, type Db } from "mongodb";
+import { MongoClient, MongoNetworkError, MongoNetworkTimeoutError, MongoServerError, MongoServerSelectionError, type Collection, type Db } from "mongodb";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { POSITION_STATS_COLLECTION, REFERENCE_COLLECTIONS, REFERENCE_META_COLLECTION } from "../../../backend/src/lib/storage.js";
 import { prunedRows } from "./build.js";
@@ -10,6 +11,7 @@ import {
   MARKER_ID,
   PublishError,
   RETRY_WAITS_MS,
+  UPLOAD_SOCKET_TIMEOUT_MS,
   check,
   describeSet,
   docFromCounts,
@@ -21,6 +23,7 @@ import {
   publishWithRetries,
   safeMessage,
   spotCheck,
+  uploadTimeouts,
   verify,
   type Marker,
   type PositionDoc,
@@ -235,6 +238,129 @@ test("what is not retried", async () => {
     /over your space quota/,
   );
   assert.deepEqual(waits, []);
+});
+
+// A network or DNS failure as Node reports it: a plain Error with a code and the failed call.
+function nodeError(message: string, code: string, syscall?: string): Error {
+  return Object.assign(new Error(message), { code, ...(syscall ? { syscall } : {}) });
+}
+
+test("network and DNS errors from Node itself are retried, one case each", async () => {
+  // The two the first full upload met (1 Dec 2026): the second one ended the run.
+  assert.equal(isTransient(nodeError("getaddrinfo ENOTFOUND ac-abc-shard-00-00.example.mongodb.net", "ENOTFOUND", "getaddrinfo")), true, "getaddrinfo ENOTFOUND");
+  assert.equal(isTransient(nodeError("querySrv ECONNREFUSED _mongodb._tcp.cluster0.example.mongodb.net", "ECONNREFUSED", "querySrv")), true, "querySrv ECONNREFUSED");
+  // Each code on its own, with no call named.
+  for (const code of ["ENOTFOUND", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ENETUNREACH"]) {
+    assert.equal(isTransient(nodeError(`connect ${code} 10.0.0.1:27017`, code)), true, code);
+  }
+  // A DNS call that failed with a code not on the list, and one known only by its message.
+  assert.equal(isTransient(nodeError("querySrv ESERVFAIL _mongodb._tcp.cluster0.example.mongodb.net", "ESERVFAIL", "querySrv")), true, "querySrv, another code");
+  assert.equal(isTransient(nodeError("queryTxt ETIMEOUT cluster0.example.mongodb.net", "ETIMEOUT", "queryTxt")), true, "queryTxt");
+  assert.equal(isTransient(new Error("getaddrinfo failed")), true, "getaddrinfo in the message only");
+  // Wrapped: the network error is the cause of another error.
+  assert.equal(isTransient(new Error("could not connect", { cause: nodeError("read ECONNRESET", "ECONNRESET", "read") })), true, "as a cause");
+  // The driver's own timeout and "no server found" errors.
+  assert.equal(isTransient(new MongoNetworkTimeoutError("connection 5 to 10.0.0.1:27017 timed out")), true, "socket timeout");
+  assert.equal(isTransient(new MongoServerSelectionError("Server selection timed out after 20000 ms", { servers: new Map() } as never)), true, "server selection");
+
+  // Still never retried, whatever they are wrapped around or carry.
+  for (const code of [11000, 13, 18, 8000]) assert.equal(isTransient(new MongoServerError({ code, errmsg: "x" })), false, String(code));
+  assert.equal(isTransient(new PublishError("the upload failed 6 times in a row", { cause: nodeError("read ECONNRESET", "ECONNRESET") })), false, "our own refusal, with a network cause");
+  assert.equal(isTransient(new PublishError("getaddrinfo is named in our own refusal")), false);
+  assert.equal(isTransient(new TypeError("a bug of ours")), false);
+  assert.equal(isTransient(nodeError("ENOENT: no such file", "ENOENT", "open")), false, "a file error");
+  assert.equal(isTransient("ECONNRESET"), false, "not an Error");
+
+  // In the loop: a connection that can't even be made (DNS down) is waited out, then it works.
+  const docs = makeDocs();
+  const info = describeSet(docs, source);
+  const waits: number[] = [];
+  const said: string[] = [];
+  let attempts = 0;
+  const r = await publishWithRetries(
+    async () => {
+      attempts++;
+      if (attempts === 1) throw nodeError("getaddrinfo ENOTFOUND ac-abc-shard-00-00.example.mongodb.net", "ENOTFOUND", "getaddrinfo");
+      if (attempts === 2) throw nodeError("querySrv ECONNREFUSED _mongodb._tcp.cluster0.example.mongodb.net", "ECONNREFUSED", "querySrv");
+      return connect();
+    },
+    docs,
+    info,
+    { sleep: async (ms) => void waits.push(ms), onRetry: (_a, _of, _ms, error) => said.push(error) },
+  );
+  assert.deepEqual(r, { inserted: 2500, skipped: 0, alreadyReady: false, retries: 2 });
+  assert.deepEqual(waits, [15_000, 30_000]);
+  assert.equal(said.length, 2);
+  assert.match(said[0]!, /getaddrinfo ENOTFOUND/);
+  assert.match(said[1]!, /querySrv ECONNREFUSED/);
+  assert.deepEqual((await verify(db, info)).problems, []);
+});
+
+test("a stalled connection: the batch times out, counts as transient, and the upload resumes", async () => {
+  assert.deepEqual(uploadTimeouts(), { socketTimeoutMS: UPLOAD_SOCKET_TIMEOUT_MS, serverSelectionTimeoutMS: 20_000, connectTimeoutMS: 20_000 });
+  assert.equal(UPLOAD_SOCKET_TIMEOUT_MS, 60_000);
+
+  // A real stall: a small relay between the driver and the tests' MongoDB that, once told to,
+  // keeps every connection open but passes nothing on (what a dead route looks like).
+  const target = new URL(server.getUri());
+  let stalled = false;
+  const sockets = new Set<net.Socket>();
+  const relay = net.createServer((near) => {
+    const far = net.connect(Number(target.port), target.hostname);
+    for (const s of [near, far]) {
+      sockets.add(s);
+      s.on("error", () => undefined);
+      s.on("close", () => sockets.delete(s));
+    }
+    near.on("data", (chunk) => void (stalled || far.write(chunk)));
+    far.on("data", (chunk) => void (stalled || near.write(chunk)));
+    near.on("close", () => far.destroy());
+    far.on("close", () => near.destroy());
+  });
+  await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+  const port = (relay.address() as net.AddressInfo).port;
+  const clients: MongoClient[] = [];
+  try {
+    const docs = makeDocs();
+    const info = describeSet(docs, source);
+    const said: string[] = [];
+    const starts: number[] = [];
+    const batchMs: number[] = [];
+    let calls = 0;
+    const r = await publishWithRetries(
+      async () => {
+        // The upload's own options, with the 60 s shortened to half a second.
+        const c = await MongoClient.connect(`mongodb://127.0.0.1:${port}/?directConnection=true`, uploadTimeouts(500));
+        clients.push(c);
+        return { db: c.db(db.databaseName), close: () => c.close() };
+      },
+      docs,
+      info,
+      {
+        insert: async (col, batch) => {
+          calls++;
+          if (calls === 2) stalled = true; // the second batch goes into the void
+          await col.insertMany(batch, { ordered: true });
+        },
+        // The route comes back while the upload waits before its next attempt.
+        sleep: async () => void (stalled = false),
+        onStart: (from) => starts.push(from),
+        onBatch: (_done, _total, ms) => batchMs.push(ms),
+        onRetry: (_a, _of, _ms, error) => said.push(error),
+      },
+    );
+    assert.deepEqual(r, { inserted: 2500, skipped: 0, alreadyReady: false, retries: 1 });
+    assert.equal(said.length, 1);
+    assert.match(said[0]!, /timed out/);
+    assert.deepEqual(starts, [0, 1000], "the stalled batch never arrived; the next attempt starts after the first 1,000");
+    assert.ok(Math.max(...batchMs) < 5000, "no batch waited on the dead connection");
+    assert.deepEqual(await allIds(), docs.map((d) => d._id), "every document once, none missing");
+    assert.deepEqual((await verify(db, info)).problems, []);
+  } finally {
+    await Promise.all(clients.map((c) => c.close().catch(() => undefined)));
+    for (const s of sockets) s.destroy();
+    await new Promise<void>((resolve) => relay.close(() => resolve()));
+  }
 });
 
 test("refusals: another set, documents nobody vouches for, a foreign largest _id, over budget", async () => {

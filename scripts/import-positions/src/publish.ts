@@ -29,9 +29,10 @@ const MB = 1024 * 1024;
 export const SET_FORMAT = 1;
 export const MARKER_ID = "positionStats";
 export const BATCH_SIZE = 1000;
-// The _id index of the full set, measured locally (final.ts: 14.9 MB). Only used to refuse an
-// oversized set BEFORE sending it; afterwards the real size is read from the server.
-export const INDEX_ESTIMATE_MB = 15;
+// The _id index of the full set as Atlas reported it after the upload of 1 Dec 2026 (21.0 MB;
+// the local MongoDB said 14.9 for the same documents). Only used to refuse an oversized set
+// BEFORE sending it; afterwards the real size is read from the server.
+export const INDEX_ESTIMATE_MB = 21;
 // How long to wait before each new attempt after a network or other transient error.
 export const RETRY_WAITS_MS = [15_000, 30_000, 60_000, 120_000, 240_000];
 
@@ -183,14 +184,43 @@ export async function publish(db: Db, docs: readonly PositionDoc[], info: SetInf
   return { inserted: docs.length - from, skipped: from, alreadyReady: false };
 }
 
-// Errors worth another attempt: anything the driver or the server reports, EXCEPT the ones a
-// retry can't cure: a duplicate key (11000), not allowed (13), wrong password (18), and
-// Atlas's own refusals such as "over your space quota" (8000).
+// Errors worth another attempt: anything the driver or the server reports (a closed or
+// timed-out connection, no server found, a primary stepping down), and Node's own network and
+// DNS errors, EXCEPT what a retry can't cure: a duplicate key (11000), not allowed (13), wrong
+// password (18), and Atlas's own refusals such as "over your space quota" (8000).
 const NOT_TRANSIENT = new Set([11000, 13, 18, 8000]);
-export function isTransient(err: unknown): boolean {
-  if (err instanceof PublishError || !(err instanceof MongoError)) return false;
-  return !(err instanceof MongoServerError && NOT_TRANSIENT.has(Number(err.code)));
+// Node's codes for "the network or the name lookup failed". A DNS failure while connecting
+// (the SRV lookup of a mongodb+srv:// address, or the host's own lookup) is a plain Error
+// from Node, not a MongoError: the first full upload ended on "querySrv ECONNREFUSED" for
+// exactly that reason (1 Dec 2026).
+const NETWORK_CODES = new Set(["ENOTFOUND", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ENETUNREACH"]);
+const DNS_CALL = /\b(querySrv|queryTxt|getaddrinfo)\b/;
+function isNetworkError(err: unknown, depth = 0): boolean {
+  if (!(err instanceof Error) || depth > 5) return false;
+  const e = err as Error & { code?: unknown; syscall?: unknown };
+  if (typeof e.code === "string" && NETWORK_CODES.has(e.code)) return true;
+  if ((typeof e.syscall === "string" && DNS_CALL.test(e.syscall)) || DNS_CALL.test(e.message)) return true;
+  // The driver and Node wrap the first error: look at what it was caused by too.
+  return isNetworkError(e.cause, depth + 1);
 }
+export function isTransient(err: unknown): boolean {
+  if (err instanceof PublishError) return false;
+  if (err instanceof MongoServerError && NOT_TRANSIENT.has(Number(err.code))) return false;
+  return err instanceof MongoError || isNetworkError(err);
+}
+
+// The upload's connection gives up on a silent socket. Without this the driver waits for as
+// long as the operating system keeps the connection: in the first full upload one batch
+// "took" 308,861 ms and 8,000 documents took 16 minutes, with nothing failing and so nothing
+// retried. A batch normally takes about 3 s, so 60 s of silence means the connection is dead;
+// the insert then fails with a timeout (a MongoError: transient) and the upload resumes on a
+// fresh connection.
+export const UPLOAD_SOCKET_TIMEOUT_MS = 60_000;
+// How long to look for a usable server, and to open one connection, before failing (the
+// driver's defaults are 30 s each).
+export const SERVER_SELECTION_TIMEOUT_MS = 20_000;
+export const CONNECT_TIMEOUT_MS = 20_000;
+export const uploadTimeouts = (socketTimeoutMS = UPLOAD_SOCKET_TIMEOUT_MS) => ({ socketTimeoutMS, serverSelectionTimeoutMS: SERVER_SELECTION_TIMEOUT_MS, connectTimeoutMS: CONNECT_TIMEOUT_MS });
 
 // An error's message with anything that looks like a connection string taken out.
 export function safeMessage(err: unknown): string {

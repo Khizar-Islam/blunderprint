@@ -5,6 +5,7 @@ import { REFERENCE_BUDGET_MB } from "./config.js";
 import { query } from "./pipeline.js";
 import {
   PublishError,
+  UPLOAD_SOCKET_TIMEOUT_MS,
   check,
   describeSet,
   docFromCounts,
@@ -19,6 +20,7 @@ import {
   type Found,
   type PositionDoc,
   type SetInfo,
+  uploadTimeouts,
 } from "./publish.js";
 
 // Stage 4 chunk D: the finished local set (work\positions.duckdb) → positionStats in Atlas.
@@ -44,13 +46,17 @@ const stamp = () => new Date().toTimeString().slice(0, 8);
 const log = (line: string) => console.log(`[${stamp()}] ${line}`);
 const minutes = (ms: number) => `${(ms / 60_000).toFixed(1)} min`;
 
-function connector(zlib: boolean) {
+// Verification runs one aggregation over every document: it may be silent for longer than a
+// batch, so only the upload itself gets the short socket timeout.
+const SLOW_READ_TIMEOUT_MS = 10 * 60_000;
+
+function connector(zlib: boolean, socketTimeoutMs = SLOW_READ_TIMEOUT_MS) {
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new PublishError("MONGODB_URI is not set. Run this with `npm run upload` from scripts\\import-positions: it reads backend\\.env.");
   return async () => {
     // zlib: the driver offers to compress what it sends (built into Node, no extra package).
     // Whether the server took the offer isn't visible from here.
-    const client = await MongoClient.connect(uri, { appName: "blunderprint-import-positions", ...(zlib ? { compressors: ["zlib"] } : {}) });
+    const client = await MongoClient.connect(uri, { appName: "blunderprint-import-positions", ...uploadTimeouts(socketTimeoutMs), ...(zlib ? { compressors: ["zlib"] } : {}) });
     return { db: client.db(), close: () => client.close() };
   };
 }
@@ -196,7 +202,7 @@ async function runUpload(): Promise<void> {
     `set ${info.setId}: ${info.documents.toLocaleString()} documents, ${info.positions.toLocaleString()} positions, ${(info.dataBytes / MB).toFixed(1)} MB of BSON, ` +
       `from ${info.shards.length} shards (${info.gamesKept.toLocaleString()} games)`,
   );
-  const connect = connector(zlib);
+  const connect = connector(zlib, UPLOAD_SOCKET_TIMEOUT_MS);
   for (const line of describeFound(await withDb(zlib, check))) log(line);
 
   const batches: number[] = [];

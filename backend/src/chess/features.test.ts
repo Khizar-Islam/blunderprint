@@ -235,3 +235,37 @@ describe("extractFeatures: on 40 real games (division fixture)", () => {
     assert.equal(calls, moves.length);
   });
 });
+
+describe("extractFeatures: the opening, named by position (v2)", () => {
+  it("is the deepest named position of the game, with the ply it stood there", async () => {
+    // 1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6: the Najdorf, reached at ply 10;
+    // the moves after it leave the named lines.
+    const f = await features(game(["e4", "c5", "Nf3", "d6", "d4", "cxd4", "Nxd4", "Nf6", "Nc3", "a6", "h4", "h5", "Rh3", "Rh6"]));
+    assert.deepEqual(f.opening, { eco: "B90", name: "Sicilian Defense: Najdorf Variation", ply: 10 });
+  });
+
+  it("names by position, not by move order: a transposition gets the same opening", async () => {
+    const a = await features(game(["Nf3", "d5", "g3", "Nf6"]));
+    const b = await features(game(["g3", "d5", "Nf3", "Nf6"]));
+    assert.ok(a.opening);
+    assert.deepEqual({ eco: a.opening.eco, name: a.opening.name }, { eco: b.opening?.eco, name: b.opening?.name });
+  });
+
+  it("a later hit replaces an earlier one, and an unnamed move in between changes nothing", async () => {
+    const short = await features(game(["e4"]));
+    assert.deepEqual(short.opening, { eco: "B00", name: "King's Pawn Game", ply: 1 });
+    // 1. e4 a5 is named (the Ware Defense); 2. Ke2 after it isn't: the opening stays the one from ply 2.
+    const f = await features(game(["e4", "a5", "Ke2", "Ra6"]));
+    assert.deepEqual(f.opening, { eco: "B00", name: "Ware Defense", ply: 2 });
+  });
+
+  it("is the same whichever colour the player had", async () => {
+    const moves = ["d4", "Nf6", "c4", "g6", "Nc3", "Bg7"];
+    assert.deepEqual((await features(game(moves, { color: "white" }))).opening, (await features(game(moves, { color: "black" }))).opening);
+  });
+
+  it("a game that doesn't replay has no opening (and no other features)", async () => {
+    const out = await extractFeatures(game(["e4", "e5", "Ke3"]));
+    assert.deepEqual(out, { version: FEATURES_VERSION, error: "replay_failed" });
+  });
+});

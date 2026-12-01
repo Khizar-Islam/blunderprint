@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { FEATURES_VERSION } from "../../chess/features.js";
+import { openingOf } from "../../chess/openings.js";
 import { Game } from "../../db/models/game.js";
 import type { AgentContext } from "../context.js";
 import { cleanOpeningName, cleanTermination, day, moveNumberOf, pieceName, round1, strictArgs, uciToSan } from "./format.js";
@@ -42,6 +43,8 @@ export async function getGameSummary(ctx: AgentContext, args: GameSummaryArgs) {
   const mistakes = analysed ? (f.mistakes ?? []) : [];
   const count = (kind: string) => mistakes.filter((m) => m.kind === kind).length;
   const mc = f?.moveCounts;
+  // Named by position once analysed, else the platform's own name (chess/openings.ts).
+  const opening = openingOf(game);
 
   return {
     found: true as const,
@@ -55,7 +58,7 @@ export async function getGameSummary(ctx: AgentContext, args: GameSummaryArgs) {
     playerRating: game.playerRating ?? null,
     opponentRating: game.opponentRating ?? null,
     plies: game.plies,
-    opening: game.opening?.eco ? { eco: game.opening.eco, name: cleanOpeningName(game.opening.name) } : null,
+    opening: opening?.eco ? { eco: opening.eco, name: cleanOpeningName(opening.name) } : null,
     analysed,
     ...(analysed
       ? {

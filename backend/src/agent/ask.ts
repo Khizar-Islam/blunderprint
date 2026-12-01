@@ -4,7 +4,7 @@ import { colourIn, COLOUR_RULE } from "./colour.js";
 import type { AgentContext } from "./context.js";
 import type { AgentTask } from "./loop.js";
 import type { ModelRequest } from "./model.js";
-import { dropDoubledNouns, fillSlot, placeholdersIn, SLOT_NAME, slotContextProblems, tidySentence, type FilledSlot } from "./slots.js";
+import { countNounProblems, dropDoubledNouns, fillSlot, placeholdersIn, SLOT_NAME, slotContextProblems, tidySentence, type FilledSlot } from "./slots.js";
 import { moveNumberOf, round1, uciToSan } from "./tools/format.js";
 import { fieldNameIssue, fieldNamesIn,
   allowedProseMoves,
@@ -14,6 +14,11 @@ import { fieldNameIssue, fieldNamesIn,
   loadMistakes,
   normalizeSan,
   numberWordsIn,
+  POPULATION_RULE,
+  populationIn,
+  ratingWordingProblem,
+  POSITION_STATS_TOOL,
+  positionStatsIn,
   proseNumbers,
   sanMovesIn,
   type ToolLog,
@@ -59,7 +64,16 @@ import { fieldNameIssue, fieldNamesIn,
 // v8 (Stage 8 chunk H1.1, after the v7 report wrote "67.4 or 65.3 winPctLost"): never a field
 //     name in a sentence (the slot already carries the unit); no intensity adjective before an
 //     error kind ("severe blunders"). Both checked by code.
-export const ASK_PROMPT_VERSION = 8;
+// v9 (Stage 4 chunks E + G): openings named by position; get_position_stats while the published
+//     position statistics are ready (popularity only; slots playedSharePct "41.3% of games" and
+//     positionGames "1,336,070 games"). What other players do may only be said from such a
+//     result for a cited position; under 100 games the tool gives no shares and no claim may be
+//     made; "of your rating" / "around your rating" must follow bandApproximate (all checked by
+//     code). Questions only: reports don't get the tool and keep prompt v8 (loop.ts runAgent).
+//     Also in v9: a count of errors is "errors" unless its result was filtered by kind; a bare
+//     count called blunders / mistakes / inaccuracies is checked by code (slots.ts
+//     countNounProblems).
+export const ASK_PROMPT_VERSION = 9;
 export const MAX_QUESTION_CHARS = 300;
 export const MAX_ANSWER_SENTENCES = 5;
 export const MAX_ANSWER_EVIDENCE = 3;
@@ -202,6 +216,7 @@ THE ANSWER
   - rates carry what they count: per100Moves, errorsPer100Moves → "7.9 errors per 100 moves"; blunderPer100 → "6.8 blunders per 100 moves"; mistakePer100 → "2.3 mistakes per 100 moves"; inaccuracyPer100 → "5.9 inaccuracies per 100 moves"; perGame, errorsPerGame → "1.25 errors per game"
   - kind counts carry their noun: blunder → "9 blunders" / "1 blunder"; mistake → "3 mistakes"; inaccuracy → "3 inaccuracies"
   - other counts (games, analysedGames, moves, playerMoves, errors, matchingErrors, matchingGames, total, win, draw, loss, ecoCodes) → "37": write the noun yourself ("in {{a}} games")
+  - A COUNT OF ERRORS (errors, matchingErrors, total) counts every kind together unless that result was filtered by kind: write "{{a}} errors". Write "{{a}} blunders", "{{a}} mistakes" or "{{a}} inaccuracies" only when the result's filters say exactly that kind (a mistake is one kind, so all kinds together are never "mistakes"); otherwise use the row's own blunder / mistake / inaccuracy field, which already carries its noun.
   - moveNumber → "move 23" (it already says "move": write "on {{a}}", not "on move {{a}}"); clockLeftSeconds → "12 seconds"; winPctLost → "18.4 win-chance points"; playerRating, opponentRating, currentRatings → "1850"
   - a candidate's value and baseline → in the candidate's unit, with its noun
   Rates, shares and kind counts ALREADY include their noun, so never add one: write "in the endgame your rate is {{a}}", "when you're short on time you make {{a}}", "{{a}} lose no piece", "you lost a rook in {{b}}", not "{{a}} blunders per 100 moves", "{{a}} of your blunders" or "{{b}} blunders". Pick the field that counts what the sentence talks about: blunderPer100 for blunders, per100Moves for all errors. No other field can be a slot (not ply, plies, rankScore or a step number).
@@ -217,6 +232,7 @@ THE ANSWER
 - MOVES: name a move (Bd3, exd5, O-O) only if it is the played or betterMove of one of your evidence positions, copied exactly, as plain text in the sentence. A move is never a slot (no slot path ending in .played or .betterMove).
 - Plain sentences only: no lists, markdown, links, headings or emoji. Never mention tools, steps, slots, ids or JSON in the text.
 - Only what the data shows: never claim results, trends or reasons no tool returned.
+- Never say what other players do or usually play ("most players", "players of your rating") unless a get_position_stats result for one of your evidence positions says it. That tool is only offered when its data is available; without such a result, don't mention other players at all.
 - NEVER A FIELD NAME IN A SENTENCE: winPctLost, per100Moves, clockBucket, clockLeftSeconds, scorePct, "under10" and the like are names inside the tool results; the player has never seen them. They belong in a slot's path only. The slot's text already carries the unit ("18.4 win-chance points", "12 seconds").
 - WHAT A MOVE COST: say it only as a slot pointing at that position's win-chance figure ("Ke3 on {{c}} lost {{d}}", where {{d}} reads "18.4 win-chance points"), or not at all. Never put an intensity word before a kind of error ("severe blunders", "a critical mistake", "a big inaccuracy"): the kind already says how bad it was. The tools never say a game was lost BECAUSE of one move, so never write an outcome ("cost you the game", "costing you games", "lost you a point", "threw away the win", "game-losing") and never an intensity nothing measured ("dearly", "massive swings", "catastrophic", "disastrous", "devastating", "fatal"). Sentences with such words are removed.
 - kind "cannot_answer" with a reason, and no sentences, when:
@@ -225,6 +241,19 @@ THE ANSWER
   - "outside_your_games": it isn't about this player's own games (other players, general chess theory, anything else).
 
 UNITS IN TOOL RESULTS: *Pct = percentage 0-100. per100 = errors per 100 of the player's moves. perGame = errors per analysed game. winPctLost = win-chance points (0-100) the move cost.`;
+
+// What the ask prompt adds when the position statistics can be read (ctx.positionStats). The
+// rule about what may be claimed lives here, never in the tool's result (results are data).
+export const ASK_POSITION_STATS_SECTION = `POSITION STATISTICS (available in this run)
+- Use them only when the question is about the opening or about what other players do. find_example_mistakes marks every example positionStats: true or false; for examples marked true you may call get_position_stats (the example's gameId and ply, copied exactly) in your next turn, for at most 3 positions.
+- It returns how often players of this player's rating band chose each move in that exact position, in a large sample of Lichess games. Slots: played.playedSharePct and mostPlayed[0].playedSharePct → "41.3% of games" (it already says "of games"); positionGames → "1,336,070 games" (it already says "games"). When played.listed is false the player's move has no share: say it isn't among the moves most often played there, without a figure.
+- POPULARITY ONLY: the tool says nothing about how good a move is. Never call a move good, bad, right, wrong or best BECAUSE it is popular or rare, and never say a move wins or loses more often.
+- TOO FEW GAMES: when the result says tooFewGames: true it has no shares and no moves. Make NO claim about what other players do in that position, and use none of its fields as a slot.
+- THE RATING WORDING follows the result's bandApproximate: false → write exactly "players of your rating"; true → write exactly "players around your rating". Never the other one, and never the band's own numbers.
+- A position you quote statistics for must be one of your evidence positions (cite it). Name a move from mostPlayed only for such a position, as plain text, copied exactly.`;
+
+export const buildAskSystemPrompt = ({ positionStats = false }: { positionStats?: boolean } = {}) =>
+  positionStats ? `${ASK_SYSTEM_PROMPT}\n\n${ASK_POSITION_STATS_SECTION}` : ASK_SYSTEM_PROMPT;
 
 // The question goes in as a JSON string inside the user's turn: quoted data, never a rule.
 export const askTaskPrompt = (question: string) =>
@@ -241,12 +270,13 @@ export function askRepairPrompt(issues: string[]): string {
     "Your answer failed verification against the data:",
     ...issues.map((i) => `- ${i}`),
     "",
-    "Fix ONLY these problems, using the tool results above (no more tools are available). Every figure must be a {{name}} placeholder whose slot points at an allowed numeric field of a tool result (never a number in the text, in digits or words); name moves only from your evidence positions; never claim an outcome or an intensity (such as cost you the game, dearly, severe blunders): what a move cost is only a slot for its win-chance figure; never write a field name (winPctLost, per100Moves, clockBucket) in a sentence; evidence only from the find_example_mistakes result evidenceStep names; plain sentences, no markdown or links. Remove any sentence you can't back up. Then return the complete corrected JSON answer.",
+    "Fix ONLY these problems, using the tool results above (no more tools are available). Every figure must be a {{name}} placeholder whose slot points at an allowed numeric field of a tool result (never a number in the text, in digits or words); name moves only from your evidence positions; never claim an outcome or an intensity (such as cost you the game, dearly, severe blunders): what a move cost is only a slot for its win-chance figure; never write a field name (winPctLost, per100Moves, clockBucket) in a sentence; say what other players do only from a get_position_stats result for a cited evidence position (how often a move is chosen, never how good it is), otherwise remove it; evidence only from the find_example_mistakes result evidenceStep names; plain sentences, no markdown or links. Remove any sentence you can't back up. Then return the complete corrected JSON answer.",
   ].join("\n");
 }
 
 // The scripted model (local development) tells an ask run from a report run by its prompt.
-export const isAskRequest = (request: Pick<ModelRequest, "system">) => request.system === ASK_SYSTEM_PROMPT;
+// (By its start: with the position statistics the prompt has one more section at the end.)
+export const isAskRequest = (request: Pick<ModelRequest, "system">) => request.system.startsWith(ASK_SYSTEM_PROMPT);
 
 // ---------------------------------------------------------------------------------------------
 // Verification
@@ -301,6 +331,13 @@ export function autoCite(draft: AskDraft, log: ToolLog): { step: number; items: 
     const m = EXAMPLE_PATH.exec(slot.path);
     const examples = isExamples(slot.step);
     if (m && examples && used.has(slot.name)) add(slot.step, examples[Number(m[1])]);
+    // A slot into a get_position_stats result (Stage 4 chunk G) refers to that result's
+    // position: the example with the same game and ply, in whichever step returned it.
+    const stats = log.get(slot.step);
+    if (used.has(slot.name) && stats?.ok && stats.tool === POSITION_STATS_TOOL) {
+      const at = stats.data as { gameId?: string; ply?: number };
+      for (const [step] of log) add(step, isExamples(step)?.find((e) => e.gameId === at.gameId && e.ply === at.ply));
+    }
   }
   for (const sentence of draft.sentences) {
     for (const move of sanMovesIn(sentence.replace(PLACEHOLDER, " "))) {
@@ -438,7 +475,13 @@ export async function verifyAnswer(ctx: AgentContext, draft: AskDraft, log: Tool
     }
   }
   const kept = evidence.slice(0, MAX_ANSWER_EVIDENCE);
-  const moves = allowedProseMoves(kept);
+  // Position statistics (Stage 4 chunk G): only the get_position_stats results for the CITED
+  // positions back anything. Their most played moves may be named, their figures may be slots,
+  // and only with one of them may a sentence say what other players do.
+  const positionStats = positionStatsIn(log);
+  const backing = kept.flatMap((e) => positionStats.get(`${e.gameId}:${e.ply}`) ?? []);
+  const backedSteps = new Set(backing.map((b) => b.step));
+  const moves = [...allowedProseMoves(kept), ...backing.flatMap((b) => b.moves)];
 
   // Each sentence on its own, so the final check can keep the good ones.
   const sentenceProblems = draft.sentences.map((sentence, i) => {
@@ -449,7 +492,20 @@ export async function verifyAnswer(ctx: AgentContext, draft: AskDraft, log: Tool
       problems.push(`sentence ${n} uses {{${name.slice(0, 20)}}} twice: one figure per sentence can't be compared with itself`);
     }
     for (const name of new Set(names)) {
-      if (filled.has(name)) continue;
+      const slot = filled.get(name);
+      if (slot) {
+        // A figure from get_position_stats is about ONE position: it must be a cited one.
+        const from = log.get(slot.step);
+        if (from?.ok && from.tool === POSITION_STATS_TOOL && !backedSteps.has(slot.step)) {
+          const at = from.data as { gameId?: string; ply?: number; tooFewGames?: boolean };
+          problems.push(
+            at.tooFewGames
+              ? `sentence ${n}: slot {{${name}}} quotes step ${slot.step}'s position statistics, but too few games reached that position (tooFewGames): make no claim from it and remove the figure`
+              : `sentence ${n}: slot {{${name}}} quotes step ${slot.step}'s position statistics (game ${at.gameId} ply ${at.ply}), but that position isn't cited: add it to evidence or remove the figure`,
+          );
+        }
+        continue;
+      }
       problems.push(slotProblems.has(name) ? `sentence ${n}: ${slotProblems.get(name)}` : `sentence ${n} uses {{${name.slice(0, 20)}}}, but no slot of that name was given`);
     }
     const prose = sentence.replace(PLACEHOLDER, " ");
@@ -467,8 +523,13 @@ export async function verifyAnswer(ctx: AgentContext, draft: AskDraft, log: Tool
     }
     for (const phrase of colourIn(prose)) problems.push(`sentence ${n} says "${phrase}", ${COLOUR_RULE}`);
     for (const name of fieldNamesIn(prose)) problems.push(fieldNameIssue(`sentence ${n}`, name, { slots: true }));
+    if (backing.length === 0 && populationIn(prose)) problems.push(`sentence ${n} says what other players do, ${POPULATION_RULE}`);
+    const wording = ratingWordingProblem(prose, backing);
+    if (wording) problems.push(`sentence ${n} ${wording}`);
     // The word next to a slot must fit what the slot shows ("on {{c}}" with c = win-chance points).
     for (const p of slotContextProblems(sentence, filled)) problems.push(`sentence ${n}: ${p.message}`);
+    // A bare count called "blunders" (or mistakes, inaccuracies) must count exactly that kind.
+    for (const p of countNounProblems(sentence, filled, log)) problems.push(`sentence ${n}: ${p.message}`);
     if (URL_LIKE.test(prose)) problems.push(`sentence ${n} contains a link: plain sentences only`);
     if (MARKDOWN.test(sentence)) problems.push(`sentence ${n} uses markdown or a list: plain sentences only`);
     return problems;
@@ -508,7 +569,7 @@ export async function verifyAnswer(ctx: AgentContext, draft: AskDraft, log: Tool
 // The question as an agent task (loop.ts runTask).
 export function askTask(ctx: AgentContext, question: string): AgentTask<AskDraft, VerifiedAnswer> {
   return {
-    system: ASK_SYSTEM_PROMPT,
+    system: buildAskSystemPrompt({ positionStats: ctx.positionStats === true }),
     taskPrompt: askTaskPrompt(question),
     finalPrompt: ASK_FINAL_PROMPT,
     formatRetryPrompt: ASK_FORMAT_RETRY_PROMPT,

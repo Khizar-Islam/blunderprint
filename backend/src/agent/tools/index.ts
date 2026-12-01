@@ -21,8 +21,13 @@ export interface ToolDef {
   name: string;
   description: string;
   args: z.ZodType;
-  // false = implemented but not offered to the model (get_position_stats until Stage 4).
+  // false = implemented but never offered to the model (none today).
   declared: boolean;
+  // Offered only in runs where this says so. get_position_stats: only while the published
+  // position statistics may be read (ctx.positionStats, decided when the run starts).
+  when?: (ctx: AgentContext) => boolean;
+  // Added to the description in runs that have get_position_stats.
+  withPositionStats?: string;
   run(ctx: AgentContext, args: never): Promise<unknown>;
 }
 
@@ -31,6 +36,8 @@ const tool = <S extends z.ZodType>(def: {
   description: string;
   args: S;
   declared?: boolean;
+  when?: (ctx: AgentContext) => boolean;
+  withPositionStats?: string;
   run(ctx: AgentContext, args: z.output<S>): Promise<unknown>;
 }): ToolDef => ({ declared: true, ...def }) as ToolDef;
 
@@ -67,6 +74,8 @@ export const TOOLS: ToolDef[] = [
     name: "find_example_mistakes",
     description:
       "Real examples from the player's games for a pattern: the costliest errors matching the filters, one per game, worst first (limit 1-5, default 3), with the total number of matching errors and games. Each example has gameId and ply (use them as evidence), the move played, the better move when known, win % lost, clock left and the position (FEN) before the move.",
+    // Only said in runs that have the tool, so every other run's declarations are unchanged.
+    withPositionStats: " Each example also says positionStats: true or false (whether get_position_stats can be asked about it).",
     args: exampleArgs,
     run: (ctx, args) => findExampleMistakes(ctx, args),
   }),
@@ -79,10 +88,11 @@ export const TOOLS: ToolDef[] = [
   }),
   tool({
     name: "get_position_stats",
-    description: "What players at a rating band play from a position (FEN), with results. Not available yet.",
+    description:
+      "How often other players of this player's rating band chose each move in ONE position from the player's own games, in a large sample of Lichess games. Takes the gameId and ply of an example marked positionStats: true (only the first moves of a game have statistics). Returns band, bandApproximate, positionGames (games that reached the position), played (the player's move and its playedSharePct, or listed: false when it isn't among the 8 most played there) and mostPlayed (up to 5 moves with playedSharePct). When fewer than 100 games reached the position it returns tooFewGames: true with positionGames and nothing else: no claim can be made then. Popularity only: it says nothing about how good a move is.",
     args: positionStatsArgs,
-    declared: false,
-    run: (_ctx, args) => getPositionStats(args),
+    when: (ctx) => ctx.positionStats === true && !!ctx.positions,
+    run: (ctx, args) => getPositionStats(ctx, args),
   }),
 ];
 
@@ -109,13 +119,17 @@ function withoutAdditionalProperties(value: unknown): unknown {
   );
 }
 
-// The function declarations for the model: only declared tools (Interactions API shape:
-// { type: "function", name, description, parameters }).
-export function declaredTools() {
-  return TOOLS.filter((t) => t.declared).map((t) => ({
+// Is this tool offered in this run?
+const offered = (t: ToolDef, ctx: Pick<AgentContext, "positions" | "positionStats">) => t.declared && (!t.when || t.when(ctx as AgentContext));
+
+// The function declarations for the model: only the tools offered in this run (Interactions
+// API shape: { type: "function", name, description, parameters }). Without a context: the
+// tools every run has.
+export function declaredTools(ctx: Pick<AgentContext, "positions" | "positionStats"> = {}) {
+  return TOOLS.filter((t) => offered(t, ctx)).map((t) => ({
     type: "function" as const,
     name: t.name,
-    description: t.description,
+    description: t.description + (ctx.positionStats === true && t.withPositionStats ? t.withPositionStats : ""),
     parameters: parametersOf(t.args),
   }));
 }
@@ -137,6 +151,10 @@ export function summarizeResult(name: string, data: unknown): string {
       return `${len(d.examples)} examples of ${d.matchingErrors} errors in ${d.matchingGames} games`;
     case "get_game_summary":
       return d.found ? `${d.result}, ${len(d.keyMoments)} key moments` : "game not found";
+    case "get_position_stats":
+      if (!d.available) return "not available";
+      if (!d.found) return "no statistics for this position";
+      return `${Number(d.positionGames).toLocaleString("en-US")} games at ${d.band}, ${d.tooFewGames ? "too few for shares" : `${len(d.mostPlayed)} moves`}`;
     default:
       return `${JSON.stringify(data).length} chars`;
   }
@@ -153,7 +171,8 @@ export type ToolResult = { ok: true; data: unknown; chars: number } | { ok: fals
 // logged here and reported to the model without its details.
 export async function runTool(ctx: AgentContext, name: string, rawArgs: unknown): Promise<ToolResult> {
   const def = byName.get(name);
-  if (!def || !def.declared) return { ok: false, error: `Unknown tool "${String(name).slice(0, 40)}".` };
+  // A tool that isn't offered in this run is unknown, exactly like one that doesn't exist.
+  if (!def || !offered(def, ctx)) return { ok: false, error: `Unknown tool "${String(name).slice(0, 40)}".` };
 
   const parsed = def.args.safeParse(rawArgs ?? {});
   if (!parsed.success) {

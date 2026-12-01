@@ -10,6 +10,9 @@ import {
   resolvePath,
   SLOT_KINDS,
   slotContextProblems,
+  countNounProblems,
+  errorCountKind,
+  kindNounAfter,
   tidySentence,
   unitTail,
   type FilledSlot,
@@ -130,6 +133,11 @@ describe("formatSlot: every kind decides its rounding and unit", () => {
     ["seconds", 61, "1 minute 1 second"],
     ["winPoints", 18.44, "18.4 win-chance points"],
     ["rating", 1849.6, "1850"],
+    // Position statistics (Stage 4 chunk G): the text says what is counted.
+    ["playedShare", 41.26, "41.3% of games"],
+    ["playedShare", 50, "50% of games"],
+    ["positionGames", 1336070, "1,336,070 games"],
+    ["positionGames", 1, "1 game"],
   ];
   for (const [kind, value, text] of cases) {
     it(`${kind} ${value} → "${text}"`, () => assert.equal(formatSlot(value, kind), text));
@@ -549,5 +557,87 @@ describe("tidySentence: a capital letter at the start, a full stop at the end", 
     assert.deepEqual(tidySentence("  Your rate is {{a}}, "), { template: "Your rate is {{a}}.", changes: ["full stop added"] });
     assert.deepEqual(tidySentence("Your rate is {{a}}:"), { template: "Your rate is {{a}}.", changes: ["full stop added"] });
     assert.deepEqual(tidySentence(""), { template: "", changes: [] });
+  });
+});
+
+describe("countNounProblems: a bare count called by an error kind must count that kind", () => {
+  const candidates = {
+    candidates: [
+      { id: "phase=endgame", measure: "per100Moves", games: 60, errors: 317, exampleFilter: { phase: "endgame" } },
+      { id: "eco=B06|kind=blunder", measure: "blunderPer100", games: 9, errors: 23, exampleFilter: { eco: "B06", kind: "blunder" } },
+    ],
+  };
+  const log: ToolLog = new Map([
+    [2, { ok: true, tool: "get_weakness_candidates", data: candidates }],
+    // The live case: an opening-phase search with no kind filter.
+    [4, { ok: true, tool: "find_example_mistakes", data: { filters: { phase: "opening" }, matchingErrors: 143, matchingGames: 98, examples: [] } }],
+    [5, { ok: true, tool: "find_example_mistakes", data: { filters: { phase: "opening", kind: "blunder" }, matchingErrors: 31, matchingGames: 27, examples: [] } }],
+    [6, { ok: true, tool: "get_mistake_breakdown", data: { groupBy: "phase", filters: {}, rows: [{ phase: "opening", errors: 143, blunder: 31, mistake: 40, inaccuracy: 72 }] } }],
+  ]);
+  const slots = (refs: Record<string, [number, string]>) =>
+    new Map<string, FilledSlot>(
+      Object.entries(refs).map(([name, [step, path]]) => {
+        const r = fillSlot({ name, step, path }, log);
+        assert.ok(r.ok, path);
+        return [name, r.slot];
+      }),
+    );
+  const messages = (template: string, refs: Record<string, [number, string]>) => countNounProblems(template, slots(refs), log).map((p) => p.message);
+
+  it("errorCountKind: what a count counts, read from the result's own filters", () => {
+    assert.equal(errorCountKind(log.get(4)!.ok && (log.get(4) as { data: unknown }).data, "matchingErrors"), null, "no kind filter: every kind");
+    assert.equal(errorCountKind((log.get(5) as { data: unknown }).data, "matchingErrors"), "blunder");
+    assert.equal(errorCountKind(candidates, "candidates[0].errors"), null);
+    assert.equal(errorCountKind(candidates, "candidates[1].errors"), "blunder", "a candidate's own exampleFilter decides");
+    assert.equal(errorCountKind((log.get(6) as { data: unknown }).data, "rows[0].errors"), null);
+    assert.equal(errorCountKind((log.get(4) as { data: unknown }).data, "matchingGames"), undefined, "games aren't errors");
+    assert.equal(errorCountKind(candidates, "candidates[0].games"), undefined);
+    assert.equal(errorCountKind(candidates, "candidates[7].errors"), undefined, "a path that doesn't exist");
+  });
+
+  it("kindNounAfter: only a kind noun right after the count", () => {
+    assert.equal(kindNounAfter(" blunders in the opening"), "blunders");
+    assert.equal(kindNounAfter(" of your mistakes"), "mistakes");
+    assert.equal(kindNounAfter(" opening inaccuracies"), "inaccuracies");
+    assert.equal(kindNounAfter(" Blunder"), "Blunder");
+    assert.equal(kindNounAfter(" errors"), null);
+    assert.equal(kindNounAfter(" games with blunders"), null, "about games");
+    assert.equal(kindNounAfter(" blunder-prone games"), null);
+    assert.equal(kindNounAfter(", and blunders follow"), null);
+  });
+
+  it("the live sentence: 'you have made {{x}} blunders', x = an opening search with no kind filter → flagged, told to write errors", () => {
+    assert.deepEqual(messages("In the opening you have made {{x}} blunders.", { x: [4, "matchingErrors"] }), [
+      '"{{x}} blunders": slot {{x}} (step 4, matchingErrors) counts errors of EVERY kind (that result has no kind filter), so write "{{x}} errors"; for a count of blunders only, use a row\'s blunder field or a find_example_mistakes result filtered by kind "blunder"',
+    ]);
+  });
+
+  it("the same sentence with a kind=blunder filter passes", () => {
+    assert.deepEqual(messages("In the opening you have made {{x}} blunders.", { x: [5, "matchingErrors"] }), []);
+    assert.deepEqual(messages("That opening holds {{x}} of your blunders.", { x: [2, "candidates[1].errors"] }), []);
+  });
+
+  it("'mistakes' is a kind too: all kinds together are errors", () => {
+    assert.match(messages("You made {{x}} mistakes in the opening.", { x: [4, "matchingErrors"] })[0]!, /counts errors of EVERY kind .* so write "\{\{x\}\} errors"/);
+    assert.match(messages("You made {{x}} mistakes in the opening.", { x: [6, "rows[0].errors"] })[0]!, /so write "\{\{x\}\} errors"/);
+    assert.match(messages("The endgame holds {{x}} inaccuracies.", { x: [2, "candidates[0].errors"] })[0]!, /so write "\{\{x\}\} errors"/);
+  });
+
+  it("the wrong kind names the right one", () => {
+    assert.deepEqual(messages("You made {{x}} mistakes there.", { x: [5, "matchingErrors"] }), [
+      '"{{x}} mistakes": slot {{x}} (step 5, matchingErrors) counts blunders (that result was filtered by kind "blunder"), so write "{{x}} blunders"',
+    ]);
+  });
+
+  it("a count of something else is never a number of blunders", () => {
+    assert.match(messages("You made {{g}} blunders.", { g: [4, "matchingGames"] })[0]!, /doesn't count blunders/);
+  });
+
+  it("left alone: 'errors', a noun that isn't right after the count, and a kind count that carries its own noun", () => {
+    assert.deepEqual(messages("You made {{x}} errors in the opening.", { x: [4, "matchingErrors"] }), []);
+    assert.deepEqual(messages("You erred in {{g}} games with blunders and mistakes.", { g: [4, "matchingGames"] }), []);
+    assert.deepEqual(messages("In the opening you made {{b}}.", { b: [6, "rows[0].blunder"] }), []);
+    // "{{b}} blunders" with b = "31 blunders" is a doubled noun, removed elsewhere (dropDoubledNouns).
+    assert.deepEqual(messages("In the opening you made {{b}} blunders.", { b: [6, "rows[0].blunder"] }), []);
   });
 });

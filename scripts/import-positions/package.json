@@ -15,6 +15,7 @@
     "positions": "tsx src/run.ts",
     "final": "tsx src/final.ts",
     "upload": "tsx --env-file=../../backend/.env src/upload.ts",
+    "openings": "tsx src/openings.ts",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },

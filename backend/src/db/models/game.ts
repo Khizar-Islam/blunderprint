@@ -64,8 +64,9 @@ const gameSchema = new Schema(
     plies: { type: Number, required: true },
     // Seconds left on the mover's clock after each ply, when the platform records it.
     clocks: { type: [Number], default: undefined },
-    // The platform's own opening name (Lichess API, Chess.com ECO header + ECOUrl). Stage 4
-    // replaces it with the deepest match against our openings collection.
+    // The platform's own opening name (Lichess API, Chess.com ECO header + ECOUrl), written at
+    // import. Once a game is analysed, features.opening (named by position, the same on both
+    // sites) is shown instead: chess/openings.ts openingOf.
     opening: { eco: String, name: String, ply: Number },
     analysis: {
       status: { type: String, enum: ANALYSIS_STATUSES, default: "pending" },
@@ -100,6 +101,8 @@ const gameSchema = new Schema(
           // Plies where the middlegame / endgame begin (chess/phase.ts, Lichess's Divider).
           division: { middle: Number, end: Number },
           mistakes: { type: [mistakeSchema], default: undefined },
+          // v2: the opening named by position (chess/openings.ts); ply = how deep the match is.
+          opening: { type: new Schema({ eco: String, name: String, ply: Number }, { _id: false }), default: undefined },
           // The player's moves per phase and per clock bucket: denominators for "per 100 moves".
           moveCounts: {
             opening: Number,

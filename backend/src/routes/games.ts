@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { Types } from "mongoose";
 import { z } from "zod";
 import { Game } from "../db/models/game.js";
+import { openingOf } from "../chess/openings.js";
 import { Player } from "../db/models/player.js";
 import { noDemoPlayers, type IsDemo } from "../lib/demo.js";
 import { HttpError } from "../middleware/errorHandler.js";
@@ -34,8 +35,11 @@ export function gamesRouter({ isDemo = noDemoPlayers }: { isDemo?: IsDemo } = {}
     const player = await Player.findById(game.playerId, { platform: 1, username: 1, lastImportedAt: 1 }).lean();
 
     const { _id, playerId: _playerId, ...rest } = game;
+    // One opening for the page: named by position once the game is analysed, else the
+    // platform's own name (chess/openings.ts).
+    const opening = openingOf(rest as Parameters<typeof openingOf>[0]);
     res.json({
-      game: { id: String(_id), ...rest },
+      game: { id: String(_id), ...rest, ...(opening ? { opening } : {}) },
       player: player
         ? {
             platform: player.platform,

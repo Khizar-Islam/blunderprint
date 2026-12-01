@@ -258,7 +258,12 @@ const issueLine = (issue: string) => {
 
 // A coach report run (Stage 5's entry point, unchanged for its callers).
 export async function runAgent(opts: RunAgentOptions): Promise<AgentResult> {
-  const { output, ...rest } = await runTask({ ...opts, task: reportTask(opts.ctx) });
+  // A REPORT never gets the position statistics (decided 1 Dec 2026): get_position_stats is for
+  // questions only (jobs/handlers/ask.ts). With its prompt section, two real report runs fetched
+  // the wrong group's examples and one kept no pattern, and neither used the tool. So whatever
+  // the caller's context says, a report runs with the 6 tools and the unchanged prompt.
+  const ctx: AgentContext = { ...opts.ctx, positionStats: false };
+  const { output, ...rest } = await runTask({ ...opts, ctx, task: reportTask(ctx) });
   return { ...rest, ...(output ? { report: output } : {}) };
 }
 
@@ -274,7 +279,7 @@ export async function runTask<Draft, Output>(opts: RunAgentOptions & { task: Age
   const deadline = started + limits.runTimeoutMs;
   const outer = opts.signal ?? new AbortController().signal;
 
-  const tools = declaredTools();
+  const tools = declaredTools(ctx);
   const SYSTEM_PROMPT = task.system;
   const input: Step[] = [userInput(task.taskPrompt)];
   const log: ToolLog = new Map();

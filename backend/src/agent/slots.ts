@@ -12,9 +12,9 @@ import type { ToolLog } from "./verifier.js";
 // each allowed name maps to a kind, and the kind decides the rounding and the unit text. A field
 // that isn't in the table (a ply, a rank score, a step number) can't be a slot at all.
 
-export type SlotKind = "percent" | "score" | "share" | "per100" | "perGame" | "count" | "moveNumber" | "seconds" | "winPoints" | "rating";
+export type SlotKind = "percent" | "score" | "share" | "per100" | "perGame" | "count" | "moveNumber" | "seconds" | "winPoints" | "rating" | "playedShare" | "positionGames";
 
-export const SLOT_KINDS: readonly SlotKind[] = ["percent", "score", "share", "per100", "perGame", "count", "moveNumber", "seconds", "winPoints", "rating"];
+export const SLOT_KINDS: readonly SlotKind[] = ["percent", "score", "share", "per100", "perGame", "count", "moveNumber", "seconds", "winPoints", "rating", "playedShare", "positionGames"];
 
 // Field name → kind. Field names are the tools' own (agent/tools/*.ts).
 const KIND_BY_KEY: Record<string, SlotKind> = {
@@ -61,6 +61,12 @@ const KIND_BY_KEY: Record<string, SlotKind> = {
   moveNumber: "moveNumber",
   clockLeftSeconds: "seconds",
   winPctLost: "winPoints",
+  // Position statistics (get_position_stats, Stage 4 chunk G): how often a move is chosen in a
+  // position by players of a rating band, and how many of their games reached it. Their own
+  // kinds, so the text says what is counted ("41.3% of games"), never a bare percentage that
+  // could be read as a result.
+  playedSharePct: "playedShare",
+  positionGames: "positionGames",
   // Ratings.
   playerRating: "rating",
   opponentRating: "rating",
@@ -215,6 +221,12 @@ export function formatSlot(value: number, kind: SlotKind, noun?: RateNoun): stri
       return `${fixed(value, 1)} win-chance points`;
     case "rating":
       return String(int(value));
+    case "playedShare":
+      return `${fixed(value, 1)}% of games`;
+    case "positionGames": {
+      const n = int(value);
+      return `${n.toLocaleString("en-US")} ${n === 1 ? "game" : "games"}`;
+    }
   }
 }
 
@@ -231,6 +243,8 @@ export const SLOT_KIND_EXAMPLES: Record<SlotKind, string> = {
   seconds: `"12 seconds", "1 minute 5 seconds"`,
   winPoints: `"18.4 win-chance points"`,
   rating: `"1850"`,
+  playedShare: `"41.3% of games"`,
+  positionGames: `"1,336,070 games"`,
 };
 
 export interface FilledSlot {
@@ -384,6 +398,8 @@ const KIND_WORDS: Record<SlotKind, string> = {
   seconds: "a clock time",
   winPoints: "win-chance points",
   rating: "a rating",
+  playedShare: "how often a move is played",
+  positionGames: "a number of games",
 };
 // The field a slot of that kind points at, for the repair round.
 const KIND_FIELD: Partial<Record<SlotKind, string>> = { moveNumber: "moveNumber", winPoints: "winPctLost", seconds: "clockLeftSeconds" };
@@ -430,6 +446,100 @@ export function slotContextProblems(template: string, slots: Map<string, FilledS
         message: `"${phrase}" needs ${KIND_WORDS[c.need]} (a slot ending in ${KIND_FIELD[c.need]}), but slot {{${name}}} is ${KIND_WORDS[slot.kind]} (${slot.path}): point the slot at the right field, or reword the sentence`,
       });
     }
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------------------------
+// A bare count and the error kind written after it (Stage 4, 1 Dec 2026). A count slot is only a
+// number ("143"); the noun after it is the model's. The live answer that prompted this said "you
+// have made {{x}} blunders" where x was matchingErrors of an opening-phase search with no kind
+// filter: 143 errors of EVERY kind. So when a bare count is followed by an error-kind noun
+// (blunders, mistakes, inaccuracies), the count must be an error count of a result that was
+// filtered by exactly that kind. "mistakes" counts as a kind here, because it is one: all kinds
+// together are "errors".
+//
+// What the count counts is read from the result itself: the nearest object on the slot's path
+// that carries `filters` (find_example_mistakes, get_mistake_breakdown) or `exampleFilter` (a
+// candidate) says which kind, if any, it was filtered by.
+
+export type ErrorKind = "inaccuracy" | "mistake" | "blunder";
+const ERROR_KINDS: readonly ErrorKind[] = ["inaccuracy", "mistake", "blunder"];
+export const KIND_PLURAL: Record<ErrorKind, string> = { inaccuracy: "inaccuracies", mistake: "mistakes", blunder: "blunders" };
+// The count fields that count the player's errors. Every other bare count (games, moves, wins…)
+// counts something that is never a number of blunders.
+const ERROR_COUNT_KEYS = new Set(["matchingErrors", "errors", "totalErrors", "total"]);
+
+// "blunders" → "blunder"; null for any other word.
+export function errorKindOfNoun(word: string): ErrorKind | null {
+  const w = word.toLowerCase();
+  if (w === "blunder" || w === "blunders") return "blunder";
+  if (w === "mistake" || w === "mistakes") return "mistake";
+  if (w === "inaccuracy" || w === "inaccuracies") return "inaccuracy";
+  return null;
+}
+
+// The kind a result's count was filtered by: undefined = the path isn't an error count at all,
+// null = an error count of every kind, a kind = an error count of that kind only.
+export function errorCountKind(data: unknown, path: string): ErrorKind | null | undefined {
+  const parts = parsePath(path);
+  const last = parts?.at(-1);
+  if (!parts || typeof last !== "string" || !ERROR_COUNT_KEYS.has(last)) return undefined;
+  let node: unknown = data;
+  let kind: ErrorKind | null = null;
+  for (const part of parts) {
+    if (!node || typeof node !== "object") return undefined;
+    if (!Array.isArray(node)) {
+      const o = node as Record<string, unknown>;
+      // The deepest object that says how it was filtered decides (a candidate inside the
+      // candidates result, the result itself for the others).
+      for (const key of ["filters", "exampleFilter"]) {
+        if (!Object.hasOwn(o, key) || !o[key] || typeof o[key] !== "object") continue;
+        const k = (o[key] as Record<string, unknown>).kind;
+        kind = ERROR_KINDS.includes(k as ErrorKind) ? (k as ErrorKind) : null;
+      }
+    }
+    node = typeof part === "number" ? (Array.isArray(node) ? node[part] : undefined) : Object.hasOwn(node as object, part) ? (node as Record<string, unknown>)[part] : undefined;
+  }
+  return typeof node === "number" ? kind : undefined;
+}
+
+// The kind noun right after a count: "{{x}} blunders", "{{x}} of your mistakes", "{{x}} opening
+// blunders". Only these shapes: "{{x}} games with blunders" is about games and isn't matched.
+const KIND_NOUN_AFTER =
+  /^\s+(?:of\s+(?:your|the|those|these)\s+)?(?:(?:opening|middlegame|endgame|early|late|total|such|more|other|different|separate)\s+)?(blunders?|mistakes?|inaccurac(?:y|ies))(?![\p{L}-])/iu;
+export const kindNounAfter = (textAfter: string): string | null => KIND_NOUN_AFTER.exec(textAfter)?.[1] ?? null;
+
+export interface CountNounProblem {
+  name: string;
+  noun: string; // as written: "blunders"
+  message: string;
+}
+
+export function countNounProblems(template: string, slots: Map<string, FilledSlot>, log: ToolLog): CountNounProblem[] {
+  const problems: CountNounProblem[] = [];
+  for (const m of template.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)) {
+    const name = m[1]!;
+    const slot = slots.get(name);
+    // A kind count ("9 blunders") already carries its noun: dropDoubledNouns' business.
+    if (!slot || slot.kind !== "count" || /\p{L}/u.test(slot.text)) continue;
+    const noun = kindNounAfter(template.slice(m.index! + m[0].length));
+    if (!noun) continue;
+    const said = errorKindOfNoun(noun)!;
+    const entry = log.get(slot.step);
+    const counted = entry?.ok ? errorCountKind(entry.data, slot.path) : undefined;
+    if (counted === said) continue;
+    const where = `slot {{${name}}} (step ${slot.step}, ${slot.path})`;
+    problems.push({
+      name,
+      noun,
+      message:
+        counted === undefined
+          ? `"{{${name}}} ${noun}": ${where} doesn't count ${KIND_PLURAL[said]}: point the slot at a count of ${KIND_PLURAL[said]} (a row's ${said} field, or a find_example_mistakes result filtered by kind "${said}"), or reword the sentence`
+          : counted === null
+            ? `"{{${name}}} ${noun}": ${where} counts errors of EVERY kind (that result has no kind filter), so write "{{${name}}} errors"; for a count of ${KIND_PLURAL[said]} only, use a row's ${said} field or a find_example_mistakes result filtered by kind "${said}"`
+            : `"{{${name}}} ${noun}": ${where} counts ${KIND_PLURAL[counted]} (that result was filtered by kind "${counted}"), so write "{{${name}}} ${KIND_PLURAL[counted]}"`,
+    });
   }
   return problems;
 }

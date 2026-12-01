@@ -1,5 +1,6 @@
 import { Types, type PipelineStage } from "mongoose";
 import { FEATURES_VERSION } from "../chess/features.js";
+import { OPENING_EXPR } from "../chess/openings.js";
 import { sanFrom } from "../chess/sanFrom.js";
 import { Game, type Classification, type Color, type Speed } from "../db/models/game.js";
 import { Player } from "../db/models/player.js";
@@ -17,7 +18,10 @@ import { Player } from "../db/models/player.js";
 // v3 (UI pass, 20 Nov 2026): the dashboard links the print and the heat board. Each ribbon
 // carries its errors' squares, moves and costs (marks), each square its costliest move (worst),
 // and totals the average accuracy.
-export const SUMMARY_VERSION = 3;
+// v4 (Stage 4 chunk E): the openings are grouped by the opening named by POSITION
+// (features.opening, chess/openings.ts) once a game is analysed, and by the platform's own code
+// until then. Same shape as v3; the rows' codes and names change, so a cached v3 is rebuilt.
+export const SUMMARY_VERSION = 4;
 
 export interface SummaryFilters {
   color?: Color;
@@ -193,7 +197,8 @@ export function summaryPipeline(playerId: Types.ObjectId, filters: SummaryFilter
         speed: 1,
         timeControl: 1,
         plies: 1,
-        opening: 1,
+        // Named by position when analysed, else the platform's name (chess/openings.ts).
+        opening: OPENING_EXPR,
         "analysis.status": 1,
         "analysis.classifications": 1,
         "analysis.accuracy": 1,
@@ -218,7 +223,8 @@ export function summaryPipeline(playerId: Types.ObjectId, filters: SummaryFilter
           },
         ],
 
-        // Per opening (by ECO code, the same on both sites): results from every game, errors
+        // Per opening (by ECO code; `opening` is the one chosen in the $project above, so an
+        // analysed game counts under its code by position): results from every game, errors
         // from the analysed ones. The label is the name used most often for that code.
         openings: [
           // a. One row per (eco, name), so the most common name can be picked below.

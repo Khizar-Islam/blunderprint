@@ -7,6 +7,7 @@
 // Spends up to ASK_MAX_REQUESTS (10) requests of today's budget. Writes nothing to the database
 // except the budget counter: no agent run, no job, no cached answer (so a later real question
 // isn't served from a test run). Never prints the API key, a token or the connection string.
+import { withPositionStats } from "../src/agent/context.js";
 import mongoose from "mongoose";
 import { askTask, CANNOT_ANSWER_MESSAGES, type VerifiedAnswer } from "../src/agent/ask.js";
 import { createCoachRuntime } from "../src/agent/coach.js";
@@ -43,7 +44,8 @@ try {
   console.log(`ask: ${platform}:${player.username}  question: ${JSON.stringify(question)}`);
   console.log(`limits: ${l.maxCalls} + ${l.maxRepairCalls} repair calls, ${l.maxRequests} requests, ${l.runTimeoutMs / 1000} s; budget left today: ${before}\n`);
 
-  const ctx = { playerId: player._id, platform: player.platform, rules: coach.rules };
+  const ctx = await withPositionStats({ playerId: player._id, platform: player.platform, rules: coach.rules, positions: coach.positions });
+  console.log(`position statistics: ${ctx.positionStats ? "ready, get_position_stats is offered" : "not available, the tool is hidden"}`);
   const started = Date.now();
   const result = await runTask({
     ctx,

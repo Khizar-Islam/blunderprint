@@ -12,7 +12,6 @@ import { getGameSummary } from "./gameSummary.js";
 import { declaredTools, MAX_RESULT_CHARS, runTool, TOOLS } from "./index.js";
 import { getMistakeBreakdown, GROUP_BY, mistakeArgs } from "./mistakes.js";
 import { getOpeningBreakdown, openingArgs } from "./openings.js";
-import { getPositionStats } from "./positionStats.js";
 import { getPlayerProfile } from "./profile.js";
 
 let db: Awaited<ReturnType<typeof startTestDb>>;
@@ -398,18 +397,11 @@ describe("get_game_summary", () => {
   });
 });
 
-describe("get_position_stats (stub until Stage 4)", () => {
-  it("says honestly that the data isn't there", async () => {
-    const r = await getPositionStats({ fen: START });
-    assert.equal(r.available, false);
-    assert.match(r.reason, /isn't loaded yet/);
-  });
-});
-
 describe("the registry", () => {
   before(seed);
 
-  it("declares the 6 tools to the model; get_position_stats stays hidden", () => {
+  // (get_position_stats itself: agent/positionStats.test.ts.)
+  it("declares the 6 tools to the model; get_position_stats stays hidden without a ready position set", () => {
     const tools = declaredTools();
     assert.deepEqual(tools.map((t) => t.name), [
       "get_player_profile",

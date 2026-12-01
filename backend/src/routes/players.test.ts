@@ -251,11 +251,14 @@ test("games: limit=200 returns a 200-game player in one page; a 201st game still
       classifications: ["best", "blunder"],
       accuracy: 61.2,
     },
+    // The platform's own name, and the one by position (Stage 4 chunk E): the row shows the second.
+    opening: { eco: "B00", name: "Kings Pawn Opening" },
     features: {
       version: 1,
       division: {},
       mistakes: [{ ply: 2, kind: "blunder", phase: "opening", san: "e5", winDrop: 0.31, square: "e5", fen: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -" }],
       moveCounts: { opening: 1, middlegame: 0, endgame: 0 },
+      opening: { eco: "C20", name: "King's Pawn Game", ply: 2 },
     },
   });
   await Game.insertMany(Array.from({ length: 200 }, (_, i) => game(i)));
@@ -271,6 +274,8 @@ test("games: limit=200 returns a 200-game player in one page; a 201st game still
   for (const row of [page.games[0]!, page.games[199]!]) {
     for (const hidden of ["features", "pgn", "clocks", "createdAt", "updatedAt", "playerId", "_id"]) assert.equal(hidden in row, false, hidden);
     assert.deepEqual(row.analysis, { status: "done", classifications: ["best", "blunder"], accuracy: 61.2 });
+    // Only the opening is read from features: named by position, in the row's own `opening`.
+    assert.deepEqual(row.opening, { eco: "C20", name: "King's Pawn Game", ply: 2 });
   }
   // The stored game still has everything (the review page and the coach read it).
   const stored = await Game.findOne({ sourceId: "big000" }).lean();

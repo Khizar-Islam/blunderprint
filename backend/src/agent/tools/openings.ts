@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { PipelineStage } from "mongoose";
+import { OPENING_EXPR } from "../../chess/openings.js";
 import { Game } from "../../db/models/game.js";
 import { computeSummary, HAS_FEATURES } from "../../stats/summary.js";
 import type { AgentContext } from "../context.js";
@@ -86,8 +87,12 @@ async function byName(ctx: AgentContext, args: OpeningArgs, name: string) {
     ...(args.speed ? { speed: args.speed } : {}),
   };
   const pipeline: PipelineStage[] = [
+    { $match: match },
+    // Each game's ONE opening (by position when analysed, else the platform's: chess/openings.ts),
+    // chosen before the name is matched, so the family is looked for in the name that is shown.
+    { $set: { opening: OPENING_EXPR } },
     // ^[^:]* keeps the match inside the family part of the name, before any ":".
-    { $match: { ...match, "opening.name": { $regex: `^[^:]*${escapeRegex(name)}`, $options: "i" } } },
+    { $match: { "opening.name": { $regex: `^[^:]*${escapeRegex(name)}`, $options: "i" } } },
     {
       $group: {
         _id: "$opening.eco",

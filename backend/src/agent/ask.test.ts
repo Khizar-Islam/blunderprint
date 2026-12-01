@@ -553,3 +553,72 @@ describe("the word next to a slot; capitals and full stops (no prompt change)", 
     assert.deepEqual(first.output.removed, ["full stop added"]);
   });
 });
+
+describe("a count and the error kind after it (no kind filter → 'errors')", () => {
+  // Carol: in the opening, an inaccuracy (ply 5) in three games and a blunder (ply 7) in two.
+  let carol: AgentContext;
+  before(async () => {
+    const p = await Player.create({ platform: "lichess", username: "Carol", usernameLower: "carol" });
+    carol = { playerId: p._id, platform: "lichess" };
+    await Game.insertMany(
+      [1, 2, 3].map((n) =>
+        coachGame({
+          playerId: p._id,
+          sourceId: `c${n}`,
+          day: n,
+          mistakes: [{ ply: 5, kind: "inaccuracy", winDrop: 12 }, ...(n <= 2 ? [{ ply: 7, kind: "blunder" as const, winDrop: 40 + n }] : [])],
+        }),
+      ),
+    );
+  });
+
+  async function openingLog(filters: Record<string, string>) {
+    const e = await runTool(carol, "find_example_mistakes", { filters, limit: 3 });
+    assert.ok(e.ok);
+    const data = e.data as { matchingErrors: number; examples: { gameId: string; ply: number }[] };
+    const log: ToolLog = new Map([[4, { ok: true, tool: "find_example_mistakes", data: e.data }]]);
+    return { log, data, evidence: data.examples.slice(0, 2).map((x) => ({ gameId: x.gameId, ply: x.ply })) };
+  }
+  const SENTENCE = "In the opening you have made {{x}} blunders.";
+  const made = (evidence: { gameId: string; ply: number }[]) =>
+    draft({ sentences: [SENTENCE], slots: [{ name: "x", step: 4, path: "matchingErrors" }], evidenceStep: 4, evidence });
+
+  it("MUST FLAG, the live sentence: x = an opening-phase match count with no kind filter (5 errors, 2 of them blunders)", async () => {
+    const { log, data, evidence } = await openingLog({ phase: "opening" });
+    assert.equal(data.matchingErrors, 5);
+    const first = await verifyAnswer(carol, made(evidence), log, { final: false });
+    assert.deepEqual(first.issues, [
+      'sentence 1: "{{x}} blunders": slot {{x}} (step 4, matchingErrors) counts errors of EVERY kind (that result has no kind filter), so write "{{x}} errors"; for a count of blunders only, use a row\'s blunder field or a find_example_mistakes result filtered by kind "blunder"',
+    ]);
+    // Still there after the repair round: the sentence is removed, and nothing is left to say.
+    const { output } = await verifyAnswer(carol, made(evidence), log, { final: true });
+    assert.equal(output.outcome, "cannot_answer");
+  });
+
+  it("MUST PASS: the same sentence when the search was filtered by kind blunder", async () => {
+    const { log, data, evidence } = await openingLog({ phase: "opening", kind: "blunder" });
+    assert.equal(data.matchingErrors, 2);
+    const first = await verifyAnswer(carol, made(evidence), log, { final: false });
+    assert.deepEqual(first.issues, []);
+    assert.deepEqual(first.output.sentences, [SENTENCE]);
+    assert.equal((first.output.slots as Record<string, FilledSlot>).x!.text, "2");
+  });
+
+  it("the repaired sentence passes: '{{x}} errors' for the unfiltered count", async () => {
+    const { log, evidence } = await openingLog({ phase: "opening" });
+    const d = draft({ sentences: ["In the opening you have made {{x}} errors."], slots: [{ name: "x", step: 4, path: "matchingErrors" }], evidenceStep: 4, evidence });
+    assert.deepEqual((await verifyAnswer(carol, d, log, { final: false })).issues, []);
+  });
+
+  it("'mistakes' for all kinds together is flagged too", async () => {
+    const { log, evidence } = await openingLog({ phase: "opening" });
+    const d = draft({ sentences: ["In the opening you have made {{x}} mistakes."], slots: [{ name: "x", step: 4, path: "matchingErrors" }], evidenceStep: 4, evidence });
+    const first = await verifyAnswer(carol, d, log, { final: false });
+    assert.equal(first.issues.length, 1);
+    assert.match(first.issues[0]!, /so write "\{\{x\}\} errors"/);
+  });
+
+  it("the ask prompt says it", () => {
+    assert.match(ASK_SYSTEM_PROMPT, /A COUNT OF ERRORS \(errors, matchingErrors, total\) counts every kind together/);
+  });
+});

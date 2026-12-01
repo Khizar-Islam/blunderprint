@@ -1,3 +1,4 @@
+import { withPositionStats } from "../../agent/context.js";
 import { Types } from "mongoose";
 import { askTask, ASK_PROMPT_VERSION, questionKey } from "../../agent/ask.js";
 import { publicAnswerOf, saveAnswer, toPublicAnswer } from "../../agent/answerStore.js";
@@ -120,7 +121,8 @@ export function createAskHandler(coach: CoachRuntime, { saveRetryDelaysMs = [500
         return;
       }
 
-      const ctx = { playerId: player._id, platform: player.platform, rules: coach.rules };
+      // Whether this run may use the position statistics is decided here, once (context.ts).
+      const ctx = await withPositionStats({ playerId: player._id, platform: player.platform, rules: coach.rules, positions: coach.positions });
       const steps = createStepWriter(runId);
       // Everything the loop and the tools log during the run carries this run's id (lib/logger.ts).
       const result = await withLogContext({ runId: String(runId) }, () =>

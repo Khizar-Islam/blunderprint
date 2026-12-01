@@ -888,3 +888,39 @@ describe("a field name in a report (prompt v8)", () => {
     assert.match(result.report!.trimmed[0]!.reasons[0]!, /field name "winPctLost"/);
   });
 });
+
+describe("an error count called by another kind (Stage 4; no prompt change)", () => {
+  it("'6 mistakes' for a blunder candidate's 6 blunders is a repair issue naming the right noun; if it stays, its sentence is removed", async () => {
+    const miscounted = (req: ModelRequest) =>
+      endgamePattern(req, {
+        explanation:
+          "You made 6 mistakes in these endings. You lose control once the queens come off. Your king then wanders into checks from the enemy rook and the drawn ending slips away.",
+      });
+    const { result, requests } = await run([...INVESTIGATE, DONE, (req) => answer({ patterns: [miscounted(req)] }), (req) => answer({ patterns: [miscounted(req)] })]);
+    assert.match(lastUserText(requests[4]!), /the explanation says "6 mistakes", but 6 is this group's count of blunders: write "6 blunders"/);
+    assert.equal(
+      result.report!.patterns[0]!.explanation,
+      "You lose control once the queens come off. Your king then wanders into checks from the enemy rook and the drawn ending slips away.",
+    );
+  });
+
+  it("a candidate with no kind: '18 blunders' must be '18 errors'", async () => {
+    // The endgame candidate with no kind: its own `errors` field says how many, of every kind.
+    const ENDGAME = { phase: "endgame" };
+    const turns: Turn[] = [FIRST_TURN, examplesTurn(ENDGAME), DONE];
+    const pattern = (req: ModelRequest, noun: string) => {
+      const c = toolResult<{ candidates: { id: string; errors: number }[] }>(req, 2).candidates.find((x) => x.id === "phase=endgame")!;
+      return {
+        candidateId: "phase=endgame",
+        explanation: `You made ${c.errors} ${noun} in these endings. You lose control once the queens come off. Your king then wanders into checks from the enemy rook and the drawn ending slips away.`,
+        drill: "Set up the evidence positions and find the king move that keeps the opposition.",
+        evidenceStep: 3,
+        evidence: examples(req, 3).slice(0, 2),
+      };
+    };
+    const bad = await run([...turns, (req) => answer({ patterns: [pattern(req, "blunders")] }), (req) => answer({ patterns: [pattern(req, "errors")] })]);
+    assert.match(lastUserText(bad.requests[4]!), /the explanation says "\d+ blunders", but \d+ is this group's count of errors of every kind: write "\d+ errors"/);
+    assert.match(bad.result.report!.patterns[0]!.explanation, /^You made \d+ errors in these endings\./, "the repaired sentence is kept");
+    assert.deepEqual(bad.result.report!.trimmed, []);
+  });
+});

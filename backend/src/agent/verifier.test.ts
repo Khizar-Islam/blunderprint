@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import type { Candidate } from "./tools/candidates.js";
 import {
   allowedProseNumbers,
+  errorCountsOf,
+  miscountsIn,
   candidatesIn,
   checkProse,
   fieldNameAdvice,
@@ -351,5 +353,45 @@ describe("field names in prose (H1.1)", () => {
       { field: "explanation", fieldName: "winPctLost" },
     ]);
     assert.equal(withoutUnbackedSentences(explanation, allowed), "You rush king moves when the clock is low. The rook then checks from behind.");
+  });
+});
+
+describe("an error count called by a kind it doesn't count (reports; the same gap as in answers)", () => {
+  // A candidate with no kind: its errors (317) and its step's matchingErrors (122) count every kind.
+  const anyKind = errorCountsOf({ errors: 317, exampleFilter: { phase: "endgame" } } as unknown as Candidate, { matchingErrors: 122 });
+  const blunders = errorCountsOf({ errors: 23, exampleFilter: { eco: "B06", kind: "blunder" } } as unknown as Candidate, { matchingErrors: 23 });
+
+  it("errorCountsOf: the candidate's kind decides", () => {
+    assert.deepEqual(anyKind, { values: [317, 122], kind: null });
+    assert.deepEqual(blunders, { values: [23, 23], kind: "blunder" });
+    assert.equal(errorCountsOf(undefined, { matchingErrors: 5 }), undefined);
+  });
+
+  it("no kind in the candidate: '317 blunders' and '122 mistakes' must be 'errors'", () => {
+    assert.deepEqual(miscountsIn("You made 317 blunders in these endgames.", anyKind), [{ value: 317, noun: "blunders", say: "errors" }]);
+    assert.deepEqual(miscountsIn("There were 122 mistakes with the clock low.", anyKind), [{ value: 122, noun: "mistakes", say: "errors" }]);
+    assert.deepEqual(miscountsIn("You made 317 errors in these endgames, 122 of them late.", anyKind), []);
+  });
+
+  it("a blunder candidate: '23 blunders' passes, '23 mistakes' names the right kind", () => {
+    assert.deepEqual(miscountsIn("This opening holds 23 blunders of yours.", blunders), []);
+    assert.deepEqual(miscountsIn("This opening holds 23 mistakes of yours.", blunders), [{ value: 23, noun: "mistakes", say: "blunders" }]);
+  });
+
+  it("left alone: a rate, a number that isn't one of the two counts, a noun that isn't right after the number", () => {
+    assert.deepEqual(miscountsIn("You make 317 blunders per 100 moves.", anyKind), [], "a rate");
+    assert.deepEqual(miscountsIn("On move 41 blunders start.", anyKind), [], "41 isn't a count of this group");
+    assert.deepEqual(miscountsIn("In 317 moves, blunders were rare.", anyKind), []);
+    assert.deepEqual(miscountsIn("You made 317 blunders.", undefined), [], "no candidate: not checked");
+  });
+
+  it("checkProse reports it, and the final trim removes only that sentence", () => {
+    const allowed = { numbers: [317, 122, 60], moves: [], errorCounts: anyKind! };
+    const text = "You made 317 blunders in these endgames. The same group spans 60 games.";
+    assert.deepEqual(checkProse({ explanation: text, drill: "Practise rook endgames." }, allowed), [
+      { field: "explanation", miscount: { value: 317, noun: "blunders", say: "errors" } },
+    ]);
+    assert.equal(withoutUnbackedSentences(text, allowed), "The same group spans 60 games.");
+    assert.equal(withoutUnbackedSentences("You made 317 errors in these endgames.", allowed), "You made 317 errors in these endgames.");
   });
 });

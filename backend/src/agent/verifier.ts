@@ -6,6 +6,7 @@ import type { AgentContext } from "./context.js";
 import type { DraftReport } from "./schema.js";
 import { isWithin, type Candidate, type Direction, type ExampleFilter, type Measure } from "./tools/candidates.js";
 import { moveNumberOf, round1, uciToSan } from "./tools/format.js";
+import { errorKindOfNoun, KIND_PLURAL, kindNounAfter, type ErrorKind } from "./slots.js";
 
 // The verifier (CLAUDE.md §10): plain code, no AI. Code also FINDS the weaknesses
 // (get_weakness_candidates); the model chooses among them and explains. A pattern only reaches
@@ -116,6 +117,7 @@ const MIN_GAMES = 2;
 export const JUDGEMENTS = new Set(["inaccuracy", "mistake", "blunder"]);
 const EXAMPLES_TOOL = "find_example_mistakes";
 const CANDIDATES_TOOL = "get_weakness_candidates";
+export const POSITION_STATS_TOOL = "get_position_stats";
 
 // ---------------------------------------------------------------------------------------------
 // Numbers
@@ -205,6 +207,83 @@ export function filtersEqual(stepFilters: Record<string, unknown>, exampleFilter
 }
 
 // ---------------------------------------------------------------------------------------------
+// Position statistics (Stage 4 chunk G): what this run's get_position_stats results say, by the
+// position they are about (gameId:ply). ANSWERS ONLY (agent/ask.ts): reports never get the tool
+// (loop.ts runAgent), and their checks are unchanged. An answer may quote a result only for its
+// OWN cited positions, so the lookup is by position, not by step: no step number has to be
+// declared by the model, and a result for some other position backs nothing.
+//   numbers:     positionGames, every playedSharePct in the result, and the band's bounds;
+//   moves:       the mostPlayed moves (the played move is the evidence's own);
+//   approximate: the result's bandApproximate (which wording about the rating is true).
+// A result with tooFewGames (under 100 games in the band) backs nothing: no popularity claim
+// can be made from it.
+export interface PositionBacking {
+  step: number;
+  numbers: number[];
+  moves: string[];
+  approximate: boolean;
+}
+export function positionStatsIn(log: ToolLog): Map<string, PositionBacking> {
+  const out = new Map<string, PositionBacking>();
+  for (const [step, entry] of log) {
+    if (!entry.ok || entry.tool !== POSITION_STATS_TOOL) continue;
+    const d = entry.data as {
+      available?: boolean;
+      found?: boolean;
+      tooFewGames?: boolean;
+      bandApproximate?: boolean;
+      gameId?: string;
+      ply?: number;
+      band?: string;
+      positionGames?: number;
+      played?: { playedSharePct?: number | null };
+      mostPlayed?: { move: string; playedSharePct: number }[];
+    };
+    if (!d.available || !d.found || d.tooFewGames || !d.gameId || typeof d.ply !== "number") continue;
+    const numbers = [d.positionGames, d.played?.playedSharePct, ...(d.mostPlayed ?? []).map((m) => m.playedSharePct)].filter(
+      (n): n is number => typeof n === "number" && Number.isFinite(n),
+    );
+    out.set(`${d.gameId}:${d.ply}`, {
+      step,
+      numbers: [...numbers, ...labelNumbersIn(d.band)],
+      moves: (d.mostPlayed ?? []).map((m) => normalizeSan(m.move)),
+      approximate: d.bandApproximate === true,
+    });
+  }
+  return out;
+}
+
+// What OTHER players do, said in prose: "players of your rating", "players around your rating",
+// "players at your level", "other players", "most players". Only a get_position_stats result can
+// back that, so in an answer without one for a cited position it is an unbacked claim, like a
+// number nothing returned. Only phrases about other players: "As a player, you rush the opening"
+// and "the move you most often played" are about the player and pass.
+// Not caught: the same claim without the word ("e4 is the most popular move"). A piece move's
+// name is still checked as a move; a bare pawn move isn't (SAN_MOVE below).
+const POPULATION =
+  /\bplayers?\s+(?:of|around|at|near|with)\s+(?:your|a\s+similar|the\s+same|this|that)\s+(?:rating|level|strength)\b|\b(?:other|most|many|some|few|stronger|weaker|better|higher-rated|lower-rated)\s+players\b/i;
+export const populationIn = (text: string): boolean => POPULATION.test(text);
+export const POPULATION_RULE =
+  "but no get_position_stats result for a cited evidence position backs it: say what other players do only from such a result, otherwise remove it";
+
+// Which rating wording is true (decided 1 Dec 2026): "players of your rating" when the band is
+// the player's own Lichess rating in that game, "players around your rating" when the band is
+// approximate (a Chess.com player, or a game without a rating: bandApproximate). The tool says
+// which; a sentence using the other one is a repair issue, and is removed if it stays.
+const SAYS_AROUND = /\bplayers?\s+(?:around|near)\s+your\s+(?:rating|level|strength)\b/i;
+const SAYS_OF = /\bplayers?\s+(?:of|at|with)\s+your\s+(?:rating|level|strength)\b/i;
+export function ratingWordingProblem(text: string, backing: Pick<PositionBacking, "approximate">[]): string | null {
+  if (backing.length === 0) return null; // nothing backs the claim at all: POPULATION_RULE says so
+  if (SAYS_AROUND.test(text) && !backing.some((b) => b.approximate)) {
+    return 'says "players around your rating", but bandApproximate is false for the cited position: write "players of your rating"';
+  }
+  if (SAYS_OF.test(text) && !backing.some((b) => !b.approximate)) {
+    return 'says "players of your rating", but bandApproximate is true for the cited position: write "players around your rating"';
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Evidence step: the find_example_mistakes result the pattern's evidence must come from.
 
 export interface ExamplesStep {
@@ -235,12 +314,15 @@ export interface ProseProblem {
   move?: string; // a chess move that isn't one of the evidence's moves
   phrase?: string; // an outcome or intensity claim nothing backs (agent/colour.ts)
   fieldName?: string; // a tool field's name written into the prose ("winPctLost")
+  miscount?: Miscount; // an error count called by a kind it doesn't count ("23 blunders")
 }
 
 // What a pattern's prose may cite: numbers (allowedProseNumbers) and moves (allowedProseMoves).
 export interface ProseAllowance {
   numbers: number[];
   moves: string[];
+  // The pattern's error counts and the kind they count (miscountsIn); absent = not checked.
+  errorCounts?: ErrorCounts;
 }
 
 // Chess moves written in prose, in SAN: piece moves (Bd3, Nbd7, Rxf7+, Qh8#), pawn captures
@@ -283,6 +365,10 @@ export function fieldNameAdvice(name: string, { slots = false }: { slots?: boole
   if (n === "clockbucket" || /^(?:under|over|from)\d/.test(n)) return `describe the clock in words ("short on time", "with plenty of time")`;
   if (n === "movenumber") return say(slots ? "move 23" : "move N");
   if (n === "scorepct") return say(slots ? "54.2% of the points" : "N% of the points");
+  if (n === "playedsharepct") return say(slots ? "41.3% of games" : "N% of games");
+  if (n === "positiongames") return say(slots ? "1,336,070 games" : "N games");
+  if (n === "mostplayed") return "say \"the move most often played there\"";
+  if (n === "bandapproximate") return "say \"players around your rating\"";
   if (n.endsWith("pct")) return say(slots ? "54.2%" : "N%");
   return "say it in plain words";
 }
@@ -322,6 +408,47 @@ export function allowedProseNumbers(
   return [...nums.filter((n): n is number => typeof n === "number" && Number.isFinite(n)), ...labels];
 }
 
+// A number of errors called by a kind's name (Stage 4, 1 Dec 2026; the same gap as in answers,
+// slots.ts countNounProblems). A pattern's prose may quote its candidate's `errors` and its
+// evidence step's `matchingErrors`. Both count the errors of the candidate's group: of ONE kind
+// when the candidate's exampleFilter has a kind, of every kind otherwise. So "23 blunders" is
+// only true for a blunder candidate; for a candidate with no kind it must be "23 errors"
+// ("mistakes" is a kind too). Only a number directly followed by the kind noun is read, only
+// when it is one of those two counts, and not a rate ("3 blunders per 100 moves").
+export interface ErrorCounts {
+  values: number[];
+  kind: ErrorKind | null;
+}
+export interface Miscount {
+  value: number;
+  noun: string; // as written
+  say: string; // the noun that is true: "errors", or the candidate's kind
+}
+const NUMBER_IN_PROSE = /(?<![A-Za-z0-9.])\d+(?:\.\d+)?/g;
+export function miscountsIn(text: string, counts: ErrorCounts | undefined): Miscount[] {
+  if (!counts || counts.values.length === 0) return [];
+  const found: Miscount[] = [];
+  for (const m of text.matchAll(NUMBER_IN_PROSE)) {
+    const after = text.slice(m.index + m[0].length);
+    const noun = kindNounAfter(after);
+    // "3 blunders per 100 moves" is a rate, not a count.
+    if (!noun || /^\s+per\b/i.test(after.slice(after.toLowerCase().indexOf(noun.toLowerCase()) + noun.length))) continue;
+    const value = Number(m[0]);
+    if (!counts.values.some((v) => matchesValue(value, v))) continue;
+    if (errorKindOfNoun(noun) === counts.kind) continue;
+    found.push({ value, noun, say: counts.kind ? KIND_PLURAL[counts.kind] : "errors" });
+  }
+  return found;
+}
+export function errorCountsOf(candidate: Candidate | undefined, step: Pick<ExamplesStep, "matchingErrors"> | undefined): ErrorCounts | undefined {
+  if (!candidate) return undefined;
+  const kind = candidate.exampleFilter.kind;
+  return {
+    values: [candidate.errors, step?.matchingErrors].filter((n): n is number => typeof n === "number" && Number.isFinite(n)),
+    kind: kind === "inaccuracy" || kind === "mistake" || kind === "blunder" ? kind : null,
+  };
+}
+
 export function checkProse(p: { explanation: string; drill: string }, allowed: ProseAllowance): ProseProblem[] {
   const problems: ProseProblem[] = [];
   for (const field of ["explanation", "drill"] as const) {
@@ -332,6 +459,7 @@ export function checkProse(p: { explanation: string; drill: string }, allowed: P
     for (const move of sanMovesIn(p[field])) if (unbackedMove(move, allowed.moves)) problems.push({ field, move });
     for (const phrase of colourIn(p[field])) problems.push({ field, phrase });
     for (const fieldName of fieldNamesIn(p[field])) problems.push({ field, fieldName });
+    for (const miscount of miscountsIn(p[field], allowed.errorCounts)) problems.push({ field, miscount });
   }
   return problems;
 }
@@ -339,7 +467,8 @@ export function checkProse(p: { explanation: string; drill: string }, allowed: P
 export const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== "");
 
 // The text without the sentences that contain an unbacked number, a number word, a move that
-// isn't one of the evidence's, an outcome/intensity claim (agent/colour.ts), or a field name.
+// isn't one of the evidence's, an outcome/intensity claim (agent/colour.ts), a field name, or an
+// error count called by a kind it doesn't count.
 export function withoutUnbackedSentences(text: string, allowed: ProseAllowance): string {
   return sentencesOf(text)
     .filter(
@@ -348,6 +477,7 @@ export function withoutUnbackedSentences(text: string, allowed: ProseAllowance):
         numberWordsIn(sentence).length === 0 &&
         colourIn(sentence).length === 0 &&
         fieldNamesIn(sentence).length === 0 &&
+        miscountsIn(sentence, allowed.errorCounts).length === 0 &&
         sanMovesIn(sentence).every((m) => !unbackedMove(m, allowed.moves)),
     )
     .join(" ")
@@ -489,10 +619,13 @@ export async function verifyReport(ctx: AgentContext, report: DraftReport, log: 
     const allowed: ProseAllowance = {
       numbers: allowedProseNumbers(candidate, "problem" in step ? undefined : step, valid),
       moves: allowedProseMoves(valid),
+      errorCounts: errorCountsOf(candidate, "problem" in step ? undefined : step),
     };
-    for (const { field, value, word, move, phrase, fieldName } of checkProse(p, allowed)) {
+    for (const { field, value, word, move, phrase, fieldName, miscount } of checkProse(p, allowed)) {
       problems.push(
-        fieldName !== undefined
+        miscount !== undefined
+          ? `the ${field} says "${miscount.value} ${miscount.noun}", but ${miscount.value} is this group's count of ${miscount.say === "errors" ? "errors of every kind" : miscount.say}: write "${miscount.value} ${miscount.say}"`
+          : fieldName !== undefined
           ? fieldNameIssue(`the ${field}`, fieldName)
           : phrase !== undefined
           ? `the ${field} says "${phrase}", ${COLOUR_RULE}`

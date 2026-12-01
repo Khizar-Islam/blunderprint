@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { Types } from "mongoose";
 import { z } from "zod";
+import { openingOf } from "../chess/openings.js";
 import { COLORS, Game, RESULTS, SPEEDS } from "../db/models/game.js";
 import { ACTIVE_JOB_STATUSES, Job } from "../db/models/job.js";
 import { PLATFORMS, Player, type Platform } from "../db/models/player.js";
@@ -58,12 +59,20 @@ const gamesQuery = z.object({
 // `features` (every mistake with its FEN, for the patterns and the coach) was nearly half of a
 // row and no list row uses it: the dashboard's numbers come from GET /summary. The engine's
 // bookkeeping and the document timestamps aren't shown either.
+// One part of `features` IS read: features.opening, the opening named by position (Stage 4
+// chunk E). So the other parts are excluded one by one, and listRow() below puts the name
+// into the row's `opening` and drops what is left of `features`: a row never carries them.
+// A part added to features later must be added here too (players.test.ts checks the rows).
 export const LIST_PROJECTION = {
   pgn: 0,
   clocks: 0,
   playerId: 0,
   __v: 0,
-  features: 0,
+  "features.version": 0,
+  "features.error": 0,
+  "features.division": 0,
+  "features.mistakes": 0,
+  "features.moveCounts": 0,
   createdAt: 0,
   updatedAt: 0,
   "analysis.evals": 0,
@@ -75,6 +84,14 @@ export const LIST_PROJECTION = {
   "analysis.durationMs": 0,
   "analysis.analysedAt": 0,
 };
+
+// A stored game as a list row: its id, and ONE opening (chess/openings.ts openingOf: the name
+// by position once the game is analysed, else the platform's own).
+export function listRow({ _id, features, opening, ...game }: { _id: Types.ObjectId } & Record<string, unknown>) {
+  const named = openingOf({ opening: opening as OpeningLike | undefined, features: features as { opening?: OpeningLike } | undefined });
+  return { id: String(_id), ...game, ...(named ? { opening: named } : {}) };
+}
+type OpeningLike = { eco?: string; name?: string; ply?: number };
 
 // How long a "busy" (full import queue) refusal asks the visitor to wait.
 const BUSY_RETRY_MS = 60_000;
@@ -312,7 +329,7 @@ export function playersRouter({
     const last = page.at(-1);
 
     res.json({
-      games: page.map(({ _id, ...game }) => ({ id: String(_id), ...game })),
+      games: page.map(listRow),
       nextCursor: rows.length > limit && last ? encodeCursor({ playedAt: last.playedAt, id: last._id }) : null,
     });
   });

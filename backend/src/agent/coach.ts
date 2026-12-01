@@ -1,3 +1,4 @@
+import { createPositionStore, type PositionStore } from "../lib/positions.js";
 import type { Env } from "../config/env.js";
 import { createAiBudget, guardedModel, type AiBudget } from "./budget.js";
 import { DEFAULT_RULES, type WeaknessRules } from "./context.js";
@@ -27,6 +28,9 @@ export interface CoachRuntime {
   pacer: Pacer;
   limits: AgentLimits;
   rules: WeaknessRules;
+  // The published position statistics (Stage 4 chunk G, lib/positions.ts): every run's context
+  // gets this store, and get_position_stats is offered only while it says the set is ready.
+  positions: PositionStore;
   // One question's limits (Stage 6 chunk B, ASK_*): smaller than a report's.
   askLimits: AgentLimits;
   // POST /report and /ask: below this many analysed games → 409 not_enough_games.
@@ -71,7 +75,8 @@ export function createCoachRuntime(
     budget: givenBudget,
     pacer: givenPacer,
     credit: givenCredit,
-  }: { model?: Model; fallback?: Model; budget?: AiBudget; pacer?: Pacer; credit?: CreditGate } = {},
+    positions = createPositionStore(),
+  }: { model?: Model; fallback?: Model; budget?: AiBudget; pacer?: Pacer; credit?: CreditGate; positions?: PositionStore } = {},
 ): CoachRuntime {
   const scripted = env.COACH_MODEL === "scripted";
   const hasModel = !!given || scripted || !!env.GEMINI_API_KEY;
@@ -122,6 +127,7 @@ export function createCoachRuntime(
       runTimeoutMs: env.ASK_RUN_TIMEOUT_MS ?? 120_000,
       maxRequests: env.ASK_MAX_REQUESTS ?? 10,
     },
+    positions,
     rules: {
       ...DEFAULT_RULES,
       minGap: env.COACH_MIN_BASELINE_GAP,

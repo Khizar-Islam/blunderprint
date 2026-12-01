@@ -1,6 +1,7 @@
 import type { Types } from "mongoose";
 import { moverOfPly } from "../../chess/classify.js";
 import { clockBucket, initialSeconds } from "../../chess/features.js";
+import { openingOf } from "../../chess/openings.js";
 import { phaseOfPly, type Division } from "../../chess/phase.js";
 import { Game, type Color, type Speed } from "../../db/models/game.js";
 import { HAS_FEATURES, MOVE_BUCKETS } from "../../stats/summary.js";
@@ -127,7 +128,7 @@ export interface GameRow {
   clocks?: number[];
   opening?: { eco?: string; name?: string };
   // division is missing when the game never left the opening (Mongoose doesn't store {}).
-  features: { division?: Division; mistakes: { ply: number; kind: string; phase: string; clockLeft?: number }[] };
+  features: { division?: Division; mistakes: { ply: number; kind: string; phase: string; clockLeft?: number }[]; opening?: { eco?: string; name?: string } };
 }
 
 interface Cell {
@@ -162,6 +163,7 @@ export async function getWeaknessCandidates(ctx: AgentContext) {
         plies: 1,
         clocks: 1,
         opening: 1,
+        "features.opening": 1,
         "features.division": 1,
         "features.mistakes.ply": 1,
         "features.mistakes.kind": 1,
@@ -170,11 +172,14 @@ export async function getWeaknessCandidates(ctx: AgentContext) {
       },
     ).lean<GameRow[]>(),
     // Results need no engine: the score counts every game, like the profile and the dashboard.
-    Game.find({ playerId: ctx.playerId }, { result: 1, "opening.eco": 1, "opening.name": 1 }).lean<
-      { result: "win" | "draw" | "loss"; opening?: { eco?: string; name?: string } }[]
+    Game.find({ playerId: ctx.playerId }, { result: 1, "opening.eco": 1, "opening.name": 1, "features.opening": 1 }).lean<
+      { result: "win" | "draw" | "loss"; opening?: { eco?: string; name?: string }; features?: { opening?: { eco?: string; name?: string } } }[]
     >(),
   ]);
-  return scanCandidates(analysed, all, rules);
+  // Each game's ONE opening: named by position once analysed, else the platform's own
+  // (chess/openings.ts), the same rule as the dashboard and find_example_mistakes.
+  const named = <T extends { opening?: { eco?: string; name?: string }; features?: { opening?: { eco?: string; name?: string } } }>(g: T) => ({ ...g, opening: openingOf(g) });
+  return scanCandidates(analysed.map(named), all.map(named), rules);
 }
 
 export function scanCandidates(

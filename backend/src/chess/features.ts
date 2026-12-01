@@ -3,6 +3,7 @@ import type { Classification, Color } from "../db/models/game.js";
 import { sanMovesFromText } from "../importers/normalize.js";
 import { moverOfPly, START_EVAL, winPercentFor, type Eval, type Judgement } from "./classify.js";
 import { board64, normalizedFenOf } from "./fen.js";
+import { OPENING_PLIES, openingAt } from "./openings.js";
 import { divide, isEndgame, phaseOfPly, type Board64, type Division, type Phase } from "./phase.js";
 
 // Feature extraction (CLAUDE.md 8.3): one analysed game in, the facts the dashboard and the
@@ -11,7 +12,8 @@ import { divide, isEndgame, phaseOfPly, type Board64, type Division, type Phase 
 //
 // Bump FEATURES_VERSION whenever the output changes: the extract job re-extracts every game
 // whose stored version differs, so old games pick up the new rules by themselves.
-export const FEATURES_VERSION = 1;
+// v2 (Stage 4 chunk E): `opening`, the game's opening named by position (chess/openings.ts).
+export const FEATURES_VERSION = 2;
 
 export type PieceType = "p" | "n" | "b" | "r" | "q";
 export type ClockBucket = "over50" | "from25to50" | "from10to25" | "under10";
@@ -45,6 +47,18 @@ export interface GameFeatures {
   division: Division;
   mistakes: MistakeFeature[];
   moveCounts: MoveCounts;
+  // The opening, named by position: the DEEPEST position of the game's first 40 plies that
+  // has a name in chess/openings.json, and the ply after which the game stood there. Absent
+  // when none of those positions has a name (not seen in practice: every legal first move is
+  // named). A game whose PGN didn't replay has no features at all (FeatureError), so no
+  // opening either. Readers then show the platform's own name (openingOf, chess/openings.ts).
+  opening?: FeatureOpening;
+}
+
+export interface FeatureOpening {
+  eco: string;
+  name: string;
+  ply: number;
 }
 
 // What a stored replay-failure looks like, so the game isn't retried on every run.
@@ -110,6 +124,7 @@ export async function extractFeatures(
   const fenBefore = new Map<number, string>();
   const boards: Board64[] = [board64(chess)];
   let endgameSeen = false;
+  let opening: FeatureOpening | undefined;
   for (let i = 0; i < plies; i++) {
     const ply = i + 1;
     if (moverOfPly(ply) === color && JUDGEMENTS.has(classifications[i]!)) fenBefore.set(ply, normalizedFenOf(chess));
@@ -124,6 +139,12 @@ export async function extractFeatures(
       return failed;
     }
     moves.push(move);
+    // The opening: every position of the first plies is looked up, and a later hit replaces an
+    // earlier one, so the last one standing is the deepest named position.
+    if (ply <= OPENING_PLIES) {
+      const named = openingAt(normalizedFenOf(chess));
+      if (named) opening = { eco: named.eco, name: named.name, ply };
+    }
     if (!endgameSeen) {
       const b = board64(chess);
       boards.push(b);
@@ -181,7 +202,7 @@ export async function extractFeatures(
     });
   }
 
-  return { version: FEATURES_VERSION, division, mistakes, moveCounts };
+  return { version: FEATURES_VERSION, division, mistakes, moveCounts, ...(opening ? { opening } : {}) };
 }
 
 

@@ -2,7 +2,7 @@
 // Chrome, one page, Node's built-in WebSocket: no extra dependencies), the pages under test and
 // small helpers. Not run on its own.
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -68,7 +68,44 @@ export async function launch(port = 9333) {
     ws.close();
     proc.kill();
   };
-  return { send, on, evaluate, navigate, viewport, screenshot, close };
+
+  // A stand-in for GET /api/positions/stats (Stage 4 chunk F), for checking the review page's
+  // panel against an API that doesn't have the route yet, and for its "not available" state,
+  // which a healthy API never shows. The browser's request is answered here instead of going out.
+  //   mockPositions(<file>)         answers from a file written by the backend's
+  //                                 `npm run positions:lookup -- --json <fens.json> <out.json>`
+  //                                 (the route's own answers, keyed by normalized FEN); a
+  //                                 position not in the file is "not found"
+  //   mockPositions("unavailable")  every answer is { available: false }
+  //   mockPositions("slow")         no answer at all (the panel gives up after 8 s)
+  // Or set UI_POSITIONS_MOCK to one of those before running any ui-*.mjs script.
+  // Never needed on live once the route is deployed, except for the two states above.
+  let mock = null;
+  on("Fetch.requestPaused", ({ requestId, request }) => {
+    if (mock === "slow") return; // left hanging on purpose
+    const fen = (new URL(request.url).searchParams.get("fen") ?? "").trim().split(/\s+/).slice(0, 4);
+    const key = fen.join(" ");
+    const noEp = [...fen.slice(0, 3), "-"].join(" ");
+    const body = mock === "unavailable" ? { available: false } : (mock[key] ?? mock[noEp] ?? { available: true, found: false, fen: key });
+    const origin = request.headers.Origin ?? request.headers.origin ?? "*";
+    void send("Fetch.fulfillRequest", {
+      requestId,
+      responseCode: 200,
+      responseHeaders: [
+        { name: "Content-Type", value: "application/json; charset=utf-8" },
+        { name: "Access-Control-Allow-Origin", value: origin },
+        { name: "Cache-Control", value: "no-store" },
+      ],
+      body: Buffer.from(JSON.stringify(body)).toString("base64"),
+    }).catch(() => {});
+  });
+  const mockPositions = async (what) => {
+    mock = what === "unavailable" || what === "slow" ? what : JSON.parse(readFileSync(what, "utf8"));
+    await send("Fetch.enable", { patterns: [{ urlPattern: "*/api/positions/stats*" }] });
+  };
+  if (process.env.UI_POSITIONS_MOCK) await mockPositions(process.env.UI_POSITIONS_MOCK);
+
+  return { send, on, evaluate, navigate, viewport, screenshot, close, mockPositions };
 }
 
 // Waits until `expression` is truthy in the page (polling), or throws after `ms`.
@@ -101,6 +138,9 @@ export const PAGES = [
   { name: "dashboard", path: `/p/lichess/${demo.username}`, ready: `!!document.querySelector('[aria-label^="Blunderprint:"]') && document.querySelectorAll('ol[aria-label="Games, newest first"] > li').length > 0` },
   { name: "coach", path: `/p/lichess/${demo.username}/coach`, ready: `document.querySelectorAll('article').length > 0` },
   { name: "review", path: `/p/lichess/${demo.username}/game/${demo.game}?ply=${demo.ply}`, ready: `!!document.querySelector('[role=slider]') && !!document.querySelector('[aria-label="Moves"] button')` },
+  // The review page inside the first 8 moves (Stage 4 chunk F): the "what players rated … play
+  // here" panel with its rows, or its one quiet line when the statistics aren't available.
+  { name: "review-opening", path: `/p/lichess/${demo.username}/game/${demo.game}?ply=5`, ready: `!!document.querySelector('[role=slider]') && ['answer', 'unavailable'].includes(document.querySelector('[data-position-panel]')?.dataset.positionPanel)` },
   // "Ask the coach" (Stage 6): the coach page after a click on the first chip that can be clicked,
   // once its answer is on the page. On live (and on a local API with AI_ENABLED=false) the demo's
   // chips are pre-answered, so it's instant and free; a local API with COACH_MODEL=scripted streams

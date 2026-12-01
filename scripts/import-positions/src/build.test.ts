@@ -7,6 +7,7 @@ import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import { Stop, buildShard, closeMain, openMain, prunedRows, shardWorkName, totals, type Stage } from "./build.js";
 import { sqlPath } from "./paths.js";
 import { query } from "./pipeline.js";
+import { documentsOf } from "./publish.js";
 
 // The full build on tiny parquet files: shard after shard into one table, and a build that
 // is stopped at any point and started again ends with exactly the same table.
@@ -173,4 +174,37 @@ test("a shard that would take the set over the budget is not added", async () =>
   assert.deepEqual(afterStop.files, [shardWorkName(b)]);
   const ok = await buildShard(b, { dir, memoryLimit: "1GB" });
   assert.ok(ok.positions > 2);
+});
+
+// The published numbers are read as "from the side to move" (chunk F's panel). White-to-move
+// positions can't tell that apart from "from White's side"; a black-to-move one can.
+test("a black-to-move position: w / d / l are Black's results, in Black's band, down to the published document", async () => {
+  const games: Game[] = [
+    // Black (1500) answers 1. e4 with e5: Black wins 14, White wins 6.
+    ...times(14, { movetext: "1. e4 e5", result: "0-1" }),
+    ...times(6, { movetext: "1. e4 e5", result: "1-0" }),
+    // ... and with c5: Black wins 3, 5 draws.
+    ...times(3, { movetext: "1. e4 c5", result: "0-1" }),
+    ...times(5, { movetext: "1. e4 c5", result: "1/2-1/2" }),
+    // A 2100-rated Black against a 1500 White: Black's move belongs to the 2000+ band.
+    ...times(21, { movetext: "1. e4 e6", result: "0-1", whiteElo: 1500, blackElo: 2100 }),
+    ...times(4, { movetext: "1. e4 e6", result: "1-0", whiteElo: 1500, blackElo: 2100 }),
+  ];
+  const file = await writeShard("black.parquet", games);
+  const dir = newDir("black");
+  await buildShard(file, { dir, memoryLimit: "1GB", month: "2025-03" });
+  const main = await openMain(dir, "1GB");
+  try {
+    const docs = documentsOf(await prunedRows(main.conn, 20, 8));
+    const afterE4 = docs.find((d) => d._id === "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -")!;
+    assert.deepEqual(JSON.parse(JSON.stringify(afterE4.bands)), {
+      "1200-1599": { total: 28, moves: [["e7e5", 14, 0, 6], ["c7c5", 3, 5, 0]] },
+      "2000+": { total: 25, moves: [["e7e6", 21, 0, 4]] },
+    });
+    // The same games from White's side, at the start position: White (always 1500) lost 38.
+    const start = docs.find((d) => d._id === "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -")!;
+    assert.deepEqual(JSON.parse(JSON.stringify(start.bands)), { "1200-1599": { total: 53, moves: [["e2e4", 10, 5, 38]] } });
+  } finally {
+    closeMain(main);
+  }
 });

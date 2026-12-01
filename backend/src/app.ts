@@ -3,6 +3,7 @@ import express, { type Express } from "express";
 import type { CoachRuntime } from "./agent/coach.js";
 import type { Queue } from "./jobs/queue.js";
 import { noDemoPlayers, type IsDemo } from "./lib/demo.js";
+import { createPositionStore, type PositionStore } from "./lib/positions.js";
 import type { Guards } from "./lib/guards.js";
 import { visitorMiddleware } from "./lib/visitor.js";
 import { apiNotFound, errorHandler } from "./middleware/errorHandler.js";
@@ -15,6 +16,7 @@ import { gamesRouter } from "./routes/games.js";
 import { healthRouter } from "./routes/health.js";
 import { jobsRouter } from "./routes/jobs.js";
 import { playersRouter } from "./routes/players.js";
+import { positionsRouter } from "./routes/positions.js";
 import { runsRouter } from "./routes/runs.js";
 import { summaryRouter } from "./routes/summary.js";
 
@@ -41,6 +43,8 @@ export interface AppOptions {
   healthCacheMs?: number;
   sseHeartbeatMs?: number;
   analysis?: AnalysisRouterOptions;
+  // The published position statistics (lib/positions.ts). Tests pass their own.
+  positions?: PositionStore;
 }
 
 // Builds the Express app without starting it, so tests can run it on a random port.
@@ -58,6 +62,7 @@ export function createApp({
   healthCacheMs,
   sseHeartbeatMs,
   analysis,
+  positions = createPositionStore(),
 }: AppOptions): Express {
   const app = express();
   app.disable("x-powered-by");
@@ -94,12 +99,13 @@ export function createApp({
   // 5. Routes.
   app.use(
     "/api",
-    healthRouter({ getDbStatus, getQueueDepth: () => queue.depth(), version, commit, cacheMs: healthCacheMs, storage: guards?.storage }),
+    healthRouter({ getDbStatus, getQueueDepth: () => queue.depth(), version, commit, cacheMs: healthCacheMs, storage: guards?.storage, positions }),
   );
   app.use("/api", playersRouter({ queue, isDemo, guards }));
   app.use("/api", summaryRouter({ queue }));
   app.use("/api", jobsRouter({ heartbeatMs: sseHeartbeatMs }));
   app.use("/api", gamesRouter({ isDemo }));
+  app.use("/api", positionsRouter({ positions }));
   app.use("/api", analysisRouter(queue, { ...analysis, isDemo }));
   if (coach) app.use("/api", coachRouter({ queue, coach, guards }));
   if (coach) app.use("/api", askRouter({ queue, coach, guards }));

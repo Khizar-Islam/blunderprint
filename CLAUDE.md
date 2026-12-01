@@ -70,7 +70,6 @@ There is a **separate companion document**, `blunderprint-chat-companion.md`, fo
             ▼
   MongoDB Atlas M0 (free, 512 MB) via Mongoose
   ├─ players, games, jobs, reports, agentRuns, usage
-  ├─ openings (Lichess chess-openings, CC0)
   └─ positionStats (built offline from Lichess games, CC0)
             ▲
             │  one-off, run on my laptop
@@ -123,7 +122,7 @@ blunderprint/
 │  │  │                       errors.ts, setup.ts, handlers/ import.ts + extract.ts + report.ts + ask.ts)
 │  │  ├─ importers/          (chesscom.ts, lichess.ts, politeFetch.ts, normalize.ts)
 │  │  ├─ chess/              (fen.ts normalize, classify.ts win%, phase.ts Lichess Divider port, sanFrom.ts a move's start square from FEN + SAN,
-│  │  │                       features.ts per-game features; openings.ts in Stage 4)
+│  │  │                       features.ts per-game features; Stage 4 chunk E: openings.ts + a generated openings JSON file, §7)
 │  │  ├─ stats/summary.ts    (the dashboard's one $facet pipeline + response shape, SUMMARY_VERSION)
 │  │  ├─ agent/              (tools/*.ts incl. candidates.ts, loop.ts, verifier.ts, prompts.ts, schema.ts,
 │  │  │                       model.ts + gemini.ts + scriptedModel.ts (dev), pacer.ts, context.ts,
@@ -141,13 +140,16 @@ blunderprint/
 │  │                          validate.ts zod → 400, sleep.ts, version.ts (+ deploy commit), explain.ts explain summaries,
 │  │                          demo.ts frozen demo players; Stage 6: visitor.ts IP hash, quota.ts atomic
 │  │                          counting windows, storage.ts storage gate, guards.ts limits from env;
-│  │                          Stage 8: eviction.ts storage eviction at the gate)
+│  │                          Stage 8: eviction.ts storage eviction at the gate;
+│  │                          Stage 4 chunk F: positions.ts the published position statistics: the hard rule
+│  │                          (marker check), one read by _id, a small in-memory cache; db/models/positionStat.ts)
 │  ├─ scripts/               (test helpers: testDb, testServer, fakeFetch, fixtures, sseClient;
 │  │                          importOnce, explainGames, explainSummary, extractFeatures (backfill),
 │  │                          fetchDivisionFixture; coach: coachTools, coachCli, coachFixture, fakeModel;
 │  │                          one-off fixes: backfillClassifications, fixUndefinedOpenings;
 │  │                          Stage 6: askOnce (npm run ask), demoAnswers (npm run demo:answers),
-│  │                          opsStatus (npm run ops:status))
+│  │                          opsStatus (npm run ops:status);
+│  │                          Stage 4: positionLookup (npm run positions:lookup, one position read from the published set, read-only))
 │  └─ .env.example
 ├─ docs/explain/             (saved .explain() output for the README)
 ├─ docs/img/                 (the README's screenshots, from web/scripts/ui-readme-shots.mjs; demo.gif, the 40 s walkthrough at the top of the README, from web/scripts/record-demo.mjs + ffmpeg, commands in its header)
@@ -167,11 +169,12 @@ blunderprint/
 │  │                          dashboardStart.ts + summaryPrefetch.ts, mountQueue.ts + useMountWhenNear.ts,
 │  │                          printCarry.ts (the landing's print carried onto the demo dashboard, §12),
 │  │                          firstRows.ts (Stage 8: how many rows of the games list render at once),
+│  │                          positions.ts (Stage 4 chunk F: the review panel's bands, rows, SAN and loading rules),
 │  │                          perfProbe.ts + perfStats.ts (?perf=1); Stage 6: ask.ts box/answer/error rules,
 │  │                          askHistory.ts this visit's questions)
 │  ├─ src/components/        (PlayerSearch, PlayerDashboard, ImportProgress, GamesList, HealthStatus,
 │  │                          MotionProvider, AnalysisBar, Notice (the short "nothing to show" message);
-│  │                          review/: GameReview, Board, EvalGraph, MoveList, BetterMove, classes;
+│  │                          review/: GameReview, Board, EvalGraph, MoveList, BetterMove, classes, PositionPanel (Stage 4: what players of a rating band play here);
 │  │                          MiniBoard (a small view-only board: plain squares, pieces from public/pieces/, two arrows);
 │  │                          patterns/: PatternsDashboard, Filters, Blunderprint (canvas) + geometry.ts,
 │  │                          HeatBoard + heat.ts, Plate + digest.ts (the plate), link.ts (print ⇄ board),
@@ -200,7 +203,9 @@ blunderprint/
 │  │                          record-demo: the README's demo GIF, a scripted walkthrough with a drawn cursor, takes the site URL,
 │  │                          safe on live: clicks only a chip the API says is answered, else it stops;
 │  │                          ui-readme-shots: the README's screenshots → docs/img/, takes the site URL,
-│  │                          safe on live: clicks only a pre-answered chip, never types a question)
+│  │                          safe on live: clicks only a pre-answered chip, never types a question;
+│  │                          ui-positions: the review panel's four screenshots and its fixed-height checks (Stage 4 chunk F);
+│  │                          ui-cdp.mjs can stand in for the positions route: mockPositions / UI_POSITIONS_MOCK, §12)
 │  ├─ public/pieces/         (committed: our own copy of the 12 piece drawings, for the small view-only boards)
 │  ├─ public/engine/         (gitignored, copied at build: stockfish-19-lite-single.js + .wasm,
 │  │                          Copying.txt GPL text, SOURCE.txt where the source is)
@@ -242,7 +247,7 @@ blunderprint/
 - Read the parquet schema first (expected: headers such as `WhiteElo`, `BlackElo`, `Result`, `TimeControl`, `ECO`, and the movetext). Don't assume column names.
 
 **Lichess chess-openings** (CC0): TSV files `a.tsv`–`e.tsv` (eco, name, pgn; the generated files add uci and epd).
-- Imported into `openings` to name openings by position.
+- Names openings by position. **Decided 1 Dec 2026: not a collection.** A JSON file generated from the TSVs is committed in `backend/` (§7 "openings").
 
 **Ratings differ between sites.** A Chess.com 1500 is not a Lichess 1500. `positionStats` uses Lichess rating bands. Map a Chess.com player to a band with a documented rough offset or a wider band, and show "approximate" in the UI. Don't present it as exact.
 
@@ -331,10 +336,16 @@ Indexes: `{ status: 1, runAfter: 1 }`; unique partial index on `key` where statu
 
 **The marker, `referenceMeta` `{ _id: "positionStats" }` (chunk D, `scripts/import-positions/src/publish.ts`):** `status: "uploading" | "ready"`, `setId` (16 hex characters: a SHA-1 over every document's BSON bytes, the shard list and the parameters, so one id means one exact set), `format` (the document shape's version, 1), `documents`, `positions`, `totalGames`, `dataBytes`, `shards`, `gamesRead`, `gamesKept`, `minGames`, `topMoves`, `plies`, `bands`, `startedAt`, and once ready `readyAt` and `serverBytes`.
 
-**HARD RULE (decided 30 Nov 2026; chunks F and G must follow it): nothing in the API or the coach reads `positionStats` unless the marker says `status: "ready"` AND its `setId` is the one the code was built for** (a constant in the backend, set in chunk F from the published set: `87f1fea69dd537dc`, published 1 Dec 2026, §9). In every other case (no marker, "uploading", another set id, an unknown `format`, the marker unreadable) the answer is "not available": the route says so and the coach's tool stays hidden. Why: the upload writes straight into `positionStats`, so the collection can be half-full, and only the marker says whether it is whole and verified. A set published again therefore needs a backend commit with its new id.
+**HARD RULE (decided 30 Nov 2026; chunks F and G must follow it): nothing in the API or the coach reads `positionStats` unless the marker says `status: "ready"` AND its `setId` is the one the code was built for** (the constant `POSITION_SET_ID` in `backend/src/lib/positions.ts`, built in chunk F: `87f1fea69dd537dc`, published 1 Dec 2026, §9; the format it knows is `POSITION_SET_FORMAT` 1). In every other case (no marker, "uploading", another set id, an unknown `format`, the marker unreadable) the answer is "not available": the route says so and the coach's tool stays hidden. Why: the upload writes straight into `positionStats`, so the collection can be half-full, and only the marker says whether it is whole and verified. A set published again therefore needs a backend commit with its new id.
 
-### openings
-`{ eco, name, pgn, uci, epd }`, index `{ epd: 1 }`.
+### openings (not a collection: decided 1 Dec 2026, built in Stage 4 chunk E)
+The opening names are a **generated JSON file committed in `backend/`**, loaded into memory by the API. No `openings` collection, no marker, nothing in Atlas.
+- **Source:** `lichess-org/chess-openings`, `a.tsv`–`e.tsv` (columns `eco, name, pgn`) at a pinned commit. CC0 (its README, read 1 Dec 2026: "released under the CC0 Public Domain Dedication"); the licence goes into `THIRD_PARTY_NOTICES.md` when chunk E is built.
+- **The position key is computed by us:** each row's `pgn` is replayed with chess.js and the backend's own `normalizedFenOf` gives its EPD (the position as text without the move counters; the upstream files with `uci` / `epd` are only generated with Python and aren't used). So the keys follow our FEN rule (§8.4) by construction.
+- **The generator lives in `scripts/import-positions`** and is rerun only by hand (a new pinned commit).
+- **A backend test replays every row's `pgn` and checks it gives that row's `epd`**, so the committed file can't drift from our FEN rule.
+- **Why not a collection:** about 3,500 small rows (an estimate, not yet counted) fit in memory, a file is the same in tests and on live, and a collection would have to be uploaded and verified before the backend that needs it deploys.
+- **In code, `REFERENCE_COLLECTIONS` still lists the name `openings`** (`lib/storage.ts`; its tests use it). Harmless: a collection that doesn't exist counts as 0. Left as it is.
 
 ### reports and agentRuns
 ```
@@ -371,14 +382,14 @@ answers: { playerId, questionKey, question, analysedGamesHash, promptVersion, mo
 
 | Data | Budget |
 |---|---|
-| positionStats + openings | ≤ 300 MB including indexes |
+| positionStats (+ its marker) | ≤ 300 MB including indexes |
 | players + games + reports + runs | ≤ 150 MB |
 | Headroom | ~60 MB |
 
 **Storage gate (Stage 6, built):** no NEW player is imported once the PLAYER data's `dataSize + indexSize` reaches `STORAGE_NEW_PLAYER_LIMIT_MB` (120 MB): 503 `storage_full`. Stored players can still be refreshed. `lib/storage.ts` caches the reading for 5 minutes and fails open (a failed reading logs a warning and isn't cached). `/api/health` shows `storageMb` and `storageLimitMb`.
 
 **Player data and reference data are measured apart (Stage 4 chunk A, 28 Nov 2026; `lib/storage.ts`).** Until then the gate read the whole database, so ~300 MB of `positionStats` would have held it shut for good and made every new player evict real players.
-- **Reference data** = the collections in `REFERENCE_COLLECTIONS`: `positionStats`, `openings`, `referenceMeta` (one marker document: what was published, and whether it is ready). **The Stage 4 models and the import script must use those name constants**: a collection under another name counts as player data.
+- **Reference data** = the collections in `REFERENCE_COLLECTIONS`: `positionStats`, `openings` (a reserved name: since 1 Dec 2026 the openings are a file, not a collection, see "openings" above), `referenceMeta` (one marker document: what was published, and whether it is ready). **The Stage 4 models and the import script must use those name constants**: a collection under another name counts as player data.
 - **Player data** = the whole database (`dbStats`) MINUS the reference collections. One `listCollections` (with NO filter; the names are picked out in code) asks which of them exist, and `$collStats` runs only on those. **Atlas M0 refuses a `{ name: { $in: [...] } }` filter on `listCollections`** (error 8000 "can't get regex from filter doc not a regex"), though the tests' in-memory MongoDB accepts it: the first deploy (c1bb501) used that filter, every live reading failed and `/api/health` showed null sizes until the next commit. **Anything new that talks to the database in an unusual way must be tried against Atlas, not only the in-memory server.** So: a missing one is simply 0, with no error to interpret (`$collStats` on a missing collection fails, and telling that failure from a real one by its code or wording would, the day the check missed, fail every reading and leave the gate open for good). A real failure of any of the reads fails the whole reading (fail open + `dbstats_failed`). Not a sum over a list of player collections, so a collection added later counts as player data by default: the safe side for a gate. Two reads per 5-minute cache today, up to five once the three collections exist.
 - **The gate, the eviction's estimate and its 100 MB target all use the player number** (`usedMb()`); nothing in `lib/eviction.ts` changed.
 - **The reference budget** (`REFERENCE_DATA_LIMIT_MB`, 300) is enforced by the import script, which must refuse to publish a bigger set. The API only measures and shows it.
@@ -436,7 +447,7 @@ answers: { playerId, questionKey, question, analysedGamesHash, promptVersion, mo
   - Phase: a port of Lichess's `Divider` (`chess/phase.ts`); it matched Lichess's own `division` on **200/200** real games.
   - Each mistake gets: kind, phase, the move (SAN) and the better move when known, the win% drop, clock left (time trouble below 10% of the starting time), the destination square, any piece lost within 2 plies, and the normalized FEN before the move.
   - `moveCounts`: the player's moves per phase and clock bucket, so rates are per 100 moves, not just per game (otherwise the endgame looks safe because many games never reach one).
-  - Openings: grouped by the platform's ECO code for now; matching positions against `openings.epd` comes with Stage 4.
+  - Openings: grouped by the platform's ECO code for now; matching positions against the openings file's EPDs comes with Stage 4 chunk E (shipped with chunk G, §9).
   - **Measured on Render** (EricRosen, 145 games in 28 s): ~302 ms a game for the first (cold) batch, then **135–220 ms a game** warm, including the Atlas write.
 - **Per player** (`stats/summary.ts`): ONE pipeline. `$match` (player + filters) → `$sort` in the index order → `$project` (no PGN or evals) → `$facet` with totals, openings by ECO, the move-count denominators, errors by phase, speed, clock bucket (a `$switch` so the edges match `clockBucket()` exactly) and move number, errors per square split by colour, and one ribbon per analysed game (classifications as one letter per ply).
   - **v3 (UI pass, 20 Nov 2026), so the dashboard can link the print and the heat board:**
@@ -551,6 +562,10 @@ answers: { playerId, questionKey, question, analysedGamesHash, promptVersion, mo
   - **Size on Atlas: 252.9 MB of 300** (documents 232.0 MB + `_id` index **21.0 MB**; the local MongoDB's index was 14.9 MB, so the 246.8 MB local figure was 6 MB low). Live `/api/health` afterwards: `referenceMb` 253.9, `storageMb` 9.4 (player data, unchanged), `totalMb` 263.3 of 512. About 46 MB of the reference budget is left (chunk E's openings must fit in it). Why health reads 1.0 MB more than the script did isn't checked (a later reading of the same collection).
   - **The resume worked:** the first run stopped at 42,000 documents when my internet dropped (ending on the DNS error above); the second run continued after those 42,000 and finished with 0 retries.
   - **Time: 32.3 minutes for the second run, about 13 of them one stall:** its slowest batch took 308,861 ms, and 42,000 → 50,000 took 16 minutes, with no error and so no retry (the reason for the 60 s timeout above). Without the stall about 19 minutes, the top of the trial's estimate.
+- **Decided 1 Dec 2026, the rest of Stage 4:**
+  - **Order: F next** (the route + the game-review panel), pushed alone, with NO version bump. **Then E and G are built and shipped in ONE push.**
+  - **Chunk E (openings by position)** uses the generated JSON file of §7 "openings", not a collection. Each game's opening becomes the deepest position of its replay found in that file, the same on both sites.
+  - **`FEATURES_VERSION` 1 → 2 and `SUMMARY_VERSION` 3 → 4 are held for that E + G push.** A features bump re-extracts every analysed game (the engine's evals are kept) and changes `analysedGamesHash`, so every report and answer goes stale; G's prompts v9 do the same. Shipped together, the demo is refreshed ONCE after it: `npm run demo:answers`, my Refresh click on the demo report, `npm run snapshot:demo`, `npm run og:image`.
 - **`--stop-after` fixed** (`args.ts`): a missing or invalid number, or an unknown flag, now exits with code 1; before, `--stop-after` without its number ran every shard.
 
 ---
@@ -688,7 +703,7 @@ A follow-up question about the player's own games, answered with the same read-o
 ## 11. API routes
 
 ```
-GET  /api/health                                   → { ok, db, queueDepth, version, commit, storageMb, storageLimitMb, referenceMb, referenceLimitMb, totalMb, atlasLimitMb } (§7: player data / reference data / both)
+GET  /api/health                                   → { ok, db, queueDepth, version, commit, positions ("ready" | "not_available"), storageMb, storageLimitMb, referenceMb, referenceLimitMb, totalMb, atlasLimitMb } (§7: player data / reference data / both)
 POST /api/players/:platform/:username/import       → 202 { jobId } or 200 { upToDate: true } (idempotent: returns the running job) (?trigger=auto|user, §10 Guards)
 GET  /api/players/:platform/:username              → { player, activeJob } (player: profile + importState + counts; no summary)
 GET  /api/players/:platform/:username/summary      → { summary, cached, extracting } (?color=&speed=&from=&to=)
@@ -697,7 +712,7 @@ GET  /api/games/:id                                → game + analysis + feature
 POST /api/analysis/claim                           → { claimId, expiresAt, games } up to K games to analyse (leases); a demo player: games [] + frozen: true
 POST /api/analysis/results                         → evals for one claimed game (validated, idempotent)
 POST /api/analysis/release                         → hand unfinished claimed games back (sendBeacon, text/plain)
-GET  /api/positions/stats?fen=&band=               → positionStats lookup
+GET  /api/positions/stats?fen=                     → { available: true, found: true, fen, bands: { "<band>": { total, moves: [{ uci, w, d, l }] } } } / { available: true, found: false, fen } / { available: false } / 400 bad_fen (see below)
 GET  /api/players/:platform/:username/report       → { report, stale, staleReason ("new_games"|"new_version"|null), newGames, eligibility: { analysed, needed, ok }, activeRun, ai: { enabled, budgetLeft, canStart, outOfCredit }, ask: { suggestions: [{ question, answered }] } }
 POST /api/players/:platform/:username/report       → 202 { runId } / 200 { report, cached: true } / 404 / 409 / 503 / 429 (see below)
 POST /api/players/:platform/:username/ask          → 202 { runId, token } / 200 { answer, cached: true } / 400 / 404 / 409 / 503 / 429 (Stage 6, see below)
@@ -710,6 +725,16 @@ GET  /api/runs/:id/stream                          → SSE: agent steps, then th
 
 Rules:
 - Validate every input with zod.
+- **GET positions/stats (Stage 4 chunk F, built 1 Dec 2026; `routes/positions.ts`, `lib/positions.ts`):** what players of each rating band played in a position, for the game review's panel (§12).
+  - **Input:** `?fen=` only, 10–100 characters, 4 to 6 FEN fields; any other key is a 400. `normalizeFen` (§8.4) loads it in chess.js, so a malformed FEN is 400 `bad_fen` (the input is never echoed back), and gives the `_id`. Then ONE `findOne` by `_id` (a Mongoose model with `autoCreate` and `autoIndex` off: the API must never create `positionStats` or an index on it).
+  - **No `band` parameter** (decided 1 Dec 2026): a position's four bands are one document, so one answer serves every band chip and switching costs no request.
+  - **`w / d / l` are from the side to move** (the player who made the move won / drew / lost). Proven for Black: a build test (`build.test.ts`, a black-to-move position with known results down to the published document) and the real set, read on 1 Dec 2026: after 1. e4, band 1200–1599, 1...e5 has Black winning 45.3%, drawing 3.4%, losing 51.2% of 1,336,070 games.
+  - **Because each move is counted in its MOVER's band, the top band's movers win more than they lose and the bottom band's lose more** (after 1. e4, 2000+: 1...c5 wins 48.4%, loses 46.6%): a 2000+ player's opponent is, on average, rated lower. It is what the data says about players of that rating, not about the move alone.
+  - **The hard rule (§7):** `positionSetReady` reads the marker `referenceMeta { _id: "positionStats" }` and answers only if `status === "ready"`, `setId === POSITION_SET_ID` and `format === POSITION_SET_FORMAT`. Otherwise `200 { available: false }` and `positionStats` is NOT read (tested per case: no marker, uploading, another set, another format, the marker unreadable). The marker's state is cached for 5 minutes as a promise (simultaneous requests share one read); a failed read is believed for only 30 s and logs `position_set_unreadable`. With no database connection the store answers "not available" at once (Mongoose would otherwise queue the read for 10 s). So a set taken down is still served for up to 5 minutes.
+  - **`available: false` is a 200, not an error:** the page simply shows no statistics. `found: false` = fewer than 20 games in every band.
+  - **Load (Atlas M0: 100 operations a second):** the last 500 positions are remembered in memory (`maxCached`; a document is ~650 bytes; "not found" too), dropped when the marker's state changes. `Cache-Control: public, max-age=3600` on an available answer (a published set never changes), `no-store` on `available: false`. The flood guard (300 requests a minute per visitor) covers the route like any other; there is no counter of its own.
+  - **`/api/health` `positions`:** `"ready"` or `"not_available"` (the same cached marker state), and `ops:status` prints it and warns when live says `not_available`.
+  - **`npm run positions:lookup [-- "<FEN>"]`** (`backend/`): one position through this same code against the database in `backend/.env`, read-only, with every band's moves and each read's round trip. From my laptop on 1 Dec 2026: marker 93 ms, position 101 ms, the repeat 0 ms. **NOT measured on Render** (chess.js runs once per request in `normalizeFen`): measure after the deploy.
 - **Cursor pagination,** not skip/limit.
 - **The games list in one request (Stage 8 chunk B, 18 Nov 2026):** the route's largest page is 200 (`MAX_LIST_LIMIT`, = `MAX_GAMES_PER_PLAYER`'s default) and the dashboard asks for 200 (`GAMES_PAGE_SIZE`), so a player's whole list is one request; the loop still follows `nextCursor` (a 201st game pages). A list row leaves out `features` (nearly half of a row; only the summary and the coach read them), the engine's bookkeeping (`engine`, `depthOrNodes`, `durationMs`, `analysedAt`) and the document timestamps.
   - **Measured on the demo player (200 games):** before, live: 8 API requests on the dashboard, the 4 games requests one after another, 71.8 KB on the wire (473 KB of JSON), list complete ~740 ms after its first request started (warm). After, the real route run in-process on the real data: 5 requests, one games request, 215 KB of JSON, ~18.9 KB with Brotli at quality 4 (the setting that reproduces Render's sizes for the old pages: 69.8 KB computed vs 71.8 measured).
@@ -817,6 +842,15 @@ Rules:
   - The eval graph draws itself; clicking or dragging across it jumps to that move. The move list scrolls to the current move. Keys: ←/→, Home/End.
   - On an inaccuracy/mistake/blunder: "Nxe5?? was a blunder. Better was Nf3" plus a **Show** control. Show switches the board to the position **before** the move, with a teal arrow for the better move and a muted rust arrow for the move played (not on the position after, where the piece may have moved or been taken). Show works by click (toggles until clicked again or the move changes), press-and-hold (only while held), or holding B.
   - If the game isn't analysed yet, the page analyses it first (see 8.2, `prefer` + one engine).
+  - **"What players rated 1200–1599 play here" (Stage 4 chunk F, built 1 Dec 2026; `review/PositionPanel.tsx`, rules in `lib/positions.ts`, tested):** in the right column between the eval graph and the move list (the same order on a phone).
+    - **Which position:** the one BEFORE the move on the board (`panelTarget`), with a line saying so ("Before 3. Nc3 · White to move"); at the start position, the start position. Only the first 16 plies have statistics: past them the panel says "Past the first 8 moves, games differ too much to compare." and asks nothing.
+    - **The band and the title follow the side to move:** the default band is the rating, in that game, of the player whose move it is (`playerRating` or `opponentRating`; none: 1200–1599), and the title names it. Four chips (a radio group, 44 px tall on a phone) switch band with no request; **a picked chip stays picked for the rest of that game**. Chess.com games add "Approximate: Chess.com and Lichess ratings aren't the same scale." (no numeric offset: none we can verify).
+    - **Rows:** the five most played moves, plus the move played when it is further down the stored eight; a move not among the eight gets a line saying so. Per row: the move in SAN (worked out in the browser from the FEN and the UCI move with chess.js; nothing stored), its share of all games in that position and band, ONE bar, and "won · drew · lost" as whole percentages that add up to 100, **for the side to move**. The bar's length is how often the move is played (against the most played); its three parts are the results: wins ink, draws stone, losses pale. No teal, rust or brick in the bar: on this page those mean move quality. The move played has an ink rule on its left and its classification's colour and glyph; the engine's choice, when listed, a teal tick.
+    - **"Few games":** a move with fewer than 10 games of its own in the band is greyed, with "few games" in place of percentages and a plain bar.
+    - **It never blocks the page and never changes height.** It asks on its own after the game is shown, only once a move has stayed 150 ms on the board (scrubbing the graph asks once), one request per position per visit (`createPositionLoader`; the browser also keeps answers for an hour). Loading shows "Looking up this position…" after 300 ms. `available: false`, an error, or no answer in 8 s: "Statistics from other players' games aren't available right now.", with no retry until that move comes up again and no waking counter. Every state is drawn in the same box (a header line and six row slots; the bar's key keeps its space when hidden): measured 347 px at 1280 px in every state and at every move from the start to move 10.
+    - **Motion:** rows are keyed by their move, so on a move or band change a row that stays glides to its new place and its bar to its new length (240 ms, transforms only; new rows simply appear). Reduced motion: no glide.
+    - **Checks (1 Dec 2026, local production build on the live API, the route answered by a stand-in holding its real answers from Atlas, because live doesn't have the route until this is deployed):** `ui-positions` all ok (CLS 0.0000 while stepping through 19 moves; no sideways scroll at 390 px), ui-audit 0 failures on 7 pages (the opening page: 61 controls, 4 of them chips), ui-motion all 21 ok, ui-contrast AA, ui-csp no violations, dashboard CLS 0.002. **Not yet checked against the real route on live.**
+    - **The stand-in (`web/scripts/ui-cdp.mjs`):** `mockPositions(<file> | "unavailable" | "slow")`, or `UI_POSITIONS_MOCK` for any ui-*.mjs script, answers the route inside headless Chrome. The file comes from `npm run positions:lookup -- --json <fens.json> <out.json>` (the route's own answers). After the deploy it is only needed for the "not available" state, which a healthy API never shows. `PAGES` has `review-opening` (the demo game at move 3) beside `review` (move 18, past the statistics).
 - `/p/[platform]/[username]/coach`: the agent trace and the report. **As built (Stage 5 chunk D):**
   - **Dashboard button** (`CoachButton`, from GET /report on the patterns' pulse): locked with a live "12 / 20" counter and a 20-step rule; **Coach me** (the only place a first run starts: POST, then the page); "The coach is working → watch it live"; **See your coach report** (with "7 new games since" or "an updated coach is available"); honest notes when the AI is off or resting until midnight Pacific.
   - **The page never starts a run by itself** (a reload or shared link can't spend calls); Refresh (stale report) and Try again (failed run) are clicks. GET /report renders at once ("based on N games · date", and "written by <fallback>" when the run switched), with the waking-server counter.
@@ -985,7 +1019,7 @@ Deploy at the end of **Stage 0** and keep deploying after every stage. That way,
 | **1. Import + queue** ✅ done 31 Oct 2026 | Job queue (leases, retries, idempotency), Chess.com + Lichess importers, SSE progress, games list with cursor pagination | Type a username, watch games stream in live | Re-import doesn't duplicate; killing the server mid-import resumes after restart; 429 handled |
 | **2. Engine + game review** ✅ done 3 Nov 2026 (5e4ec5d, a27157d, 6cba1ad) | Stockfish worker pool, claim/results API, classification, board + eval graph + move list | "Here are your blunders" on real games | Closed tab loses no work; measured seconds per game written in the README |
 | **3. Patterns dashboard** ✅ done 3 Nov 2026 (a6ab232, 4417b71, d458f56, 54cf13f) | Feature extraction, aggregation pipelines, Blunderprint ribbons + heat board, filters | The dashboard with the signature visual | `.explain()` shows index use for the main queries |
-| **4. The big dataset** (started 28 Nov 2026. Chunk A, the storage gate measures player data apart from reference data ✅ c1bb501, 02e4290; chunk B, two shards measured locally and the shape, shard count and threshold decided, 30 Nov 2026 ✅ 10f49da, §9; chunk C, the full resumable local build: 21 shard files over 11 months, 15.2 million games, 725,181 positions, 246.8 MB measured in a local MongoDB, built and run 30 Nov 2026 ✅ ba8600e; chunk D, the upload script (resume, retries, verification, the "ready" marker) built and tried with 10 MB on 30 Nov 2026 ✅ d9ffc46; the full set published and verified on 1 Dec 2026 (set `87f1fea69dd537dc`, 252.9 MB on Atlas, marker ready), with the retries then fixed for DNS errors and stalled connections; chunk D done; then E openings by EPD, F route + panel, G coach tool + prompts v9, H docs). It was deferred on 4 Nov 2026 for lack of disk space. Plan kept: a DuckDB pipeline on the laptop, bullet included, 400-point bands per mover (each move counted in the band of the player who made it), prune locally, publish only the pruned result to Atlas | `import-positions` script, positionStats + openings, "players at your level play…" panel, storage guard | Your move vs. millions of games | Size report inside budget; storage guard evicts correctly in a test |
+| **4. The big dataset** (started 28 Nov 2026. Chunk A, the storage gate measures player data apart from reference data ✅ c1bb501, 02e4290; chunk B, two shards measured locally and the shape, shard count and threshold decided, 30 Nov 2026 ✅ 10f49da, §9; chunk C, the full resumable local build: 21 shard files over 11 months, 15.2 million games, 725,181 positions, 246.8 MB measured in a local MongoDB, built and run 30 Nov 2026 ✅ ba8600e; chunk D, the upload script (resume, retries, verification, the "ready" marker) built and tried with 10 MB on 30 Nov 2026 ✅ d9ffc46; the full set published and verified on 1 Dec 2026 (set `87f1fea69dd537dc`, 252.9 MB on Atlas, marker ready), with the retries then fixed for DNS errors and stalled connections; chunk D done ✅ d437bcc; then, in the order decided 1 Dec 2026: F route + panel (`GET /api/positions/stats` behind the hard rule, the game review's panel, `positions` in /api/health and ops:status), built 1 Dec 2026, pushed alone with no version bump; E openings by position (a generated JSON file in `backend/`, no collection) and G coach tool + prompts v9, built and shipped in ONE push with the FEATURES_VERSION and SUMMARY_VERSION bumps and one demo refresh; H docs). It was deferred on 4 Nov 2026 for lack of disk space. Plan kept: a DuckDB pipeline on the laptop, bullet included, 400-point bands per mover (each move counted in the band of the player who made it), prune locally, publish only the pruned result to Atlas | `import-positions` script, positionStats + openings, "players at your level play…" panel, storage guard | Your move vs. millions of games | Size report inside budget; storage guard evicts correctly in a test |
 | **5. Coach agent** ✅ done 6 Nov 2026 (tools d2c510c; loop + verifier 3af51cb, a0e7f4f; API 7286ca4; overload fix cf4d685; coach page 6a065a5; wrap-up docs) | Tools, loop, verifier, structured output, live trace over SSE, caching | "Coach me" end to end | Verifier tests: a fabricated stat or evidence is caught and repaired or dropped |
 | **6. Ask + guards** (chunk A guards ✅ 11 Nov 2026, 259eca3; chunk B ask backend ✅ 12 Nov 2026, 37d6d0e; chunk C ask UI + demo pre-answers ✅ 12 Nov 2026, 7b869f8, 3fd4384, 877db29; chunk D: ops:status 6d83254, live drills 12 Nov 2026, README rewrite 18 Nov 2026, c11485d) | Follow-up questions, per-IP limits, global AI budget, kill switch, demo players pre-analysed | Recruiter can ask follow-ups safely | Budget exhaustion shows the friendly message; demo players never evicted |
 | **7. Landing + animation pass** ✅ done 7 Nov 2026 (frozen demo players 62c9a96, landing 97cf88e, animation pass c721a72, perf probe + parallel summary 2f2456f, perf fixes in the "perf: no layout shift on the dashboard…" commit) | Landing page, motion polish everywhere, reduced-motion support | The full 60-second demo | Smooth on my laptop with dev tools closed |

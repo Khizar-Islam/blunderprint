@@ -33,11 +33,13 @@ async function withServer(opts: AppOptions, fn: (baseUrl: string) => Promise<voi
   }
 }
 
+// These tests run with no database connection at all, so the position statistics (lib/positions.ts)
+// are "not_available": the store answers at once instead of waiting on a connection.
 test("GET /api/health reports db up", async () => {
   await withServer(options(), async (baseUrl) => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { ok: true, db: true, queueDepth: 2, version: "9.9.9", commit: "dev" });
+    assert.deepEqual(await res.json(), { ok: true, db: true, queueDepth: 2, version: "9.9.9", commit: "dev", positions: "not_available" });
     assert.ok(res.headers.get("x-request-id"));
   });
 });
@@ -53,7 +55,7 @@ test("GET /api/health still returns 200 when the db is down", async () => {
   await withServer(options({ getDbStatus: () => false }), async (baseUrl) => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { ok: false, db: false, queueDepth: null, version: "9.9.9", commit: "dev" });
+    assert.deepEqual(await res.json(), { ok: false, db: false, queueDepth: null, version: "9.9.9", commit: "dev", positions: "not_available" });
   });
 });
 

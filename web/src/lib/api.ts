@@ -1,3 +1,5 @@
+import type { PositionAnswer } from "./positions";
+
 // NEXT_PUBLIC_ variables are inlined into the browser bundle at build time.
 // Strip a trailing slash so `${API_URL}/api/...` never has a double slash.
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
@@ -200,6 +202,13 @@ export function fetchGame(id: string, signal: AbortSignal) {
     `/api/games/${encodeURIComponent(id)}`,
     { signal },
   );
+}
+
+// GET /api/positions/stats (backend routes/positions.ts): what players of each rating band
+// played in a position. A published set never changes, and the API says so (Cache-Control: an
+// hour), so unlike every other call this one lets the browser's own cache answer.
+export function fetchPositionStats(fen: string, signal: AbortSignal) {
+  return getJson<PositionAnswer>(`/api/positions/stats?fen=${encodeURIComponent(fen)}`, { signal, cache: "default" });
 }
 
 export const jobStreamUrl = (jobId: string) => `${API_URL}/api/jobs/${encodeURIComponent(jobId)}/stream`;

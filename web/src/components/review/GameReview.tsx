@@ -6,6 +6,7 @@ import { useAnalysis, type AnalysisView, type LiveGame } from "@/engine/useAnaly
 import { fetchGame, PLATFORM_NAMES, type GameDetail, type Platform } from "@/lib/api";
 import { demoLine, formatTimeControl, fullDate } from "@/lib/format";
 import { clampPly } from "@/lib/plyParam";
+import { panelTarget } from "@/lib/positions";
 import { progressRibbon } from "@/lib/ribbon";
 import { buildTimeline, uciToSan, type Timeline } from "@/lib/timeline";
 import { useWakingRequest } from "@/lib/useWakingRequest";
@@ -14,6 +15,7 @@ import { EvalGraph } from "./EvalGraph";
 import { Board, type BoardArrow } from "./Board";
 import { GLYPH, HEX, isError } from "./classes";
 import { MoveList } from "./MoveList";
+import { PositionPanel } from "./PositionPanel";
 
 type Props = { platform: Platform; username: string; gameId: string; initialPly?: number | null };
 
@@ -233,6 +235,7 @@ function Review({
               }}
             />
           )}
+          <PositionPanel target={panelTarget(timeline, ply)} game={game} platform={platform} playedClass={cls} bestUci={bestUci} />
           <MoveList plies={timeline.plies} classes={classes} player={game.color} current={ply} onSelect={go} />
         </div>
       </div>

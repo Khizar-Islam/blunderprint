@@ -26,7 +26,8 @@
     "coach:probe": "tsx --env-file=.env scripts/coachProbe.ts",
     "ask": "tsx --env-file=.env scripts/askOnce.ts",
     "demo:answers": "tsx --env-file=.env scripts/demoAnswers.ts",
-    "ops:status": "tsx --env-file=.env scripts/opsStatus.ts"
+    "ops:status": "tsx --env-file=.env scripts/opsStatus.ts",
+    "positions:lookup": "tsx --env-file=.env scripts/positionLookup.ts"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

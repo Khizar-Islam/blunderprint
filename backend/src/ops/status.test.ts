@@ -270,3 +270,21 @@ test("duration", () => {
   assert.equal(duration(HOURS(12)), "12 h");
   assert.equal(duration(HOURS(5) + 12 * 60_000), "5 h 12 min");
 });
+
+// Stage 4 chunk F: /api/health says whether the position statistics may be read.
+test("the position statistics: read from health, shown, and a warning when live can't read them", async () => {
+  const health = { ok: true, db: true, version: "0.1.0", commit: "abc1234" };
+  const at = (positions: unknown) => fetchLive("https://api.example", [], fakeFetch({ "https://api.example/api/health": { ...health, positions } }).impl);
+  assert.equal((await at("ready")).health?.positions, "ready");
+  assert.equal((await at("not_available")).health?.positions, "not_available");
+  assert.equal((await at(undefined)).health?.positions, null, "a deploy from before the field");
+  assert.equal((await at("something else")).health?.positions, null);
+
+  const text = (positions: "ready" | "not_available" | null) => formatStatus(base, { ...liveOk, health: { ...liveOk.health!, positions } }, { limits }).join("\n");
+  assert.match(text("ready"), /position statistics: ready/);
+  assert.match(text("ready"), /Nothing needs attention/);
+  assert.match(text("not_available"), /position statistics: NOT AVAILABLE/);
+  assert.match(text("not_available"), /Needs attention[\s\S]*the position statistics are not available on live/);
+  assert.match(text(null), /position statistics: \(not reported/);
+  assert.match(text(null), /Nothing needs attention/);
+});

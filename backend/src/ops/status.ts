@@ -169,7 +169,7 @@ async function readStorage(): Promise<DbStatus["storage"]> {
 
 export interface LiveStatus {
   base: string;
-  health: { ok: boolean; db: boolean; version: string; commit: string | null; queueDepth: number | null; storageMb: number | null; storageLimitMb: number | null; referenceMb: number | null; totalMb: number | null } | null;
+  health: { ok: boolean; db: boolean; version: string; commit: string | null; queueDepth: number | null; storageMb: number | null; storageLimitMb: number | null; referenceMb: number | null; totalMb: number | null; positions?: "ready" | "not_available" | null } | null;
   healthMs: number | null;
   error: string | null;
   demo: { player: string; ai: { enabled: boolean; budgetLeft: number; canStart: boolean } | null; unanswered: string[] | null; error: string | null }[];
@@ -201,6 +201,8 @@ export async function fetchLive(base: string, demoPlayers: string[], fetchImpl: 
       // null on a deploy from before the split (Stage 4 chunk A): storageMb was the whole database then.
       referenceMb: typeof h.referenceMb === "number" ? h.referenceMb : null,
       totalMb: typeof h.totalMb === "number" ? h.totalMb : null,
+      // null on a deploy from before Stage 4 chunk F (no position statistics route yet).
+      positions: h.positions === "ready" || h.positions === "not_available" ? h.positions : null,
     };
   } catch (err) {
     out.error = errorText(err);
@@ -339,7 +341,11 @@ export function formatStatus(db: DbStatus, live: LiveStatus | null, opts: Format
     const hh = live.health;
     lines.push(`  ${live.base} · ok ${hh.ok} · db ${hh.db} · queue ${hh.queueDepth ?? "?"} · answered in ${((live.healthMs ?? 0) / 1000).toFixed(1)} s`);
     lines.push(`  version ${hh.version} · commit ${hh.commit ?? "(not reported: deployed before the commit field)"}`);
+    lines.push(
+      `  position statistics: ${hh.positions === "ready" ? "ready (the marker names the set this deploy was built for)" : hh.positions === "not_available" ? "NOT AVAILABLE (no ready marker for this deploy's set)" : "(not reported: deployed before the positions route)"}`,
+    );
     if (!hh.db) warn.push("the live API has no database connection");
+    else if (hh.positions === "not_available") warn.push("the position statistics are not available on live (the marker isn't ready, or names another set than this deploy's)");
   }
 
   h(warn.length ? "Needs attention" : "Nothing needs attention");

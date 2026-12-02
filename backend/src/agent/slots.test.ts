@@ -5,6 +5,7 @@ import {
   fillSentence,
   fillSlot,
   formatSlot,
+  storedSlotText,
   parsePath,
   placeholdersIn,
   resolvePath,
@@ -110,18 +111,28 @@ describe("resolvePath: which fields may be shown", () => {
 
 describe("formatSlot: every kind decides its rounding and unit", () => {
   const cases: [SlotKind, number, string][] = [
+    // A kind always shows the same number of decimals (2 Dec 2026): a whole value keeps its ".0".
     ["percent", 54.2374, "54.2%"],
-    ["percent", 31, "31%"],
+    ["percent", 31, "31.0%"],
+    ["percent", 93.1, "93.1%"],
     ["percent", 0.2374, "0.2%"],
+    ["percent", 0, "0.0%"],
     ["score", 72.24, "72.2% of the points"],
-    ["score", 50, "50% of the points"],
+    ["score", 50, "50.0% of the points"],
+    ["score", 100, "100.0% of the points"],
     ["share", 88.19, "88.2% of your errors"],
+    ["share", 88, "88.0% of your errors"],
     ["per100", 7.9124, "7.9 errors per 100 moves"],
-    ["per100", 12, "12 errors per 100 moves"],
-    ["per100", 1, "1 error per 100 moves"],
+    ["per100", 3, "3.0 errors per 100 moves"],
+    ["per100", 2.96, "3.0 errors per 100 moves"],
+    ["per100", 12, "12.0 errors per 100 moves"],
+    ["per100", 1, "1.0 errors per 100 moves"],
+    ["per100", 0, "0.0 errors per 100 moves"],
+    ["per100", -0.01, "0.0 errors per 100 moves"],
     ["perGame", 1.254, "1.25 errors per game"],
-    ["perGame", 7.0, "7 errors per game"],
-    ["perGame", 0.5, "0.5 errors per game"],
+    ["perGame", 7.0, "7.00 errors per game"],
+    ["perGame", 0.5, "0.50 errors per game"],
+    ["perGame", 1, "1.00 errors per game"],
     ["count", 37, "37"],
     ["count", 1234, "1,234"],
     ["count", 36.6, "37"],
@@ -132,10 +143,11 @@ describe("formatSlot: every kind decides its rounding and unit", () => {
     ["seconds", 120, "2 minutes"],
     ["seconds", 61, "1 minute 1 second"],
     ["winPoints", 18.44, "18.4 win-chance points"],
+    ["winPoints", 60, "60.0 win-chance points"],
     ["rating", 1849.6, "1850"],
     // Position statistics (Stage 4 chunk G): the text says what is counted.
     ["playedShare", 41.26, "41.3% of games"],
-    ["playedShare", 50, "50% of games"],
+    ["playedShare", 50, "50.0% of games"],
     ["positionGames", 1336070, "1,336,070 games"],
     ["positionGames", 1, "1 game"],
   ];
@@ -174,10 +186,10 @@ describe("rates say what they count: the noun is in the unit, written by code", 
     ["errors.per100Moves", "11.8 errors per 100 moves"],
     ["errors.inaccuracyPer100", "6.8 inaccuracies per 100 moves"],
     ["errors.mistakePer100", "2.3 mistakes per 100 moves"],
-    ["errors.blunderPer100", "1 blunder per 100 moves"],
+    ["errors.blunderPer100", "1.0 blunders per 100 moves"],
     ["errors.perGame", "4.95 errors per game"],
     ["bySpeed[0].errorsPer100Moves", "12.2 errors per 100 moves"],
-    ["openings[0].errorsPerGame", "3.5 errors per game"],
+    ["openings[0].errorsPerGame", "3.50 errors per game"],
     ["rows[0].perGame", "0.34 errors per game"],
     ["candidates[0].value", "14.1 errors per 100 moves"],
     ["candidates[1].baseline", "6.1 inaccuracies per 100 moves"],
@@ -397,7 +409,7 @@ describe("a score says it is a share of the points", () => {
       ["results.scorePct", "56.3% of the points"],
       ["byColor.white.scorePct", "72.2% of the points"],
       ["byColor.black.scorePct", "78.2% of the points"],
-      ["bySpeed[0].scorePct", "61% of the points"],
+      ["bySpeed[0].scorePct", "61.0% of the points"],
       ["openings[0].scorePct", "44.4% of the points"],
       ["matching.scorePct", "62.5% of the points"],
       ["candidates[0].value", "31.2% of the points"],
@@ -639,5 +651,80 @@ describe("countNounProblems: a bare count called by an error kind must count tha
     assert.deepEqual(messages("In the opening you made {{b}}.", { b: [6, "rows[0].blunder"] }), []);
     // "{{b}} blunders" with b = "31 blunders" is a doubled noun, removed elsewhere (dropDoubledNouns).
     assert.deepEqual(messages("In the opening you made {{b}} blunders.", { b: [6, "rows[0].blunder"] }), []);
+  });
+});
+
+describe("a candidate's gapPct is a whole number and stays one", () => {
+  it('"35%", as the report writes it, while every other percentage keeps one decimal', () => {
+    const data = { candidates: [{ measure: "blunderPer100", unit: "per100", value: 5.5, baseline: 3, gapPct: 83 }], accuracyPct: { all: 93 } };
+    const log: ToolLog = new Map([[1, { ok: true, tool: "get_weakness_candidates", data }]]);
+    const text = (path: string) => {
+      const r = fillSlot({ name: "a", step: 1, path }, log);
+      assert.ok(r.ok, path);
+      return r.slot.text;
+    };
+    assert.equal(text("candidates[0].gapPct"), "83%");
+    assert.equal(text("candidates[0].baseline"), "3.0 blunders per 100 moves");
+    assert.equal(text("accuracyPct.all"), "93.0%");
+    assert.equal(formatSlot(83, "percent", undefined, "gapPct"), "83%");
+  });
+});
+
+describe("storedSlotText: a stored slot is written again from its value and kind", () => {
+  // Slots as answers saved before 2 Dec 2026 hold them: the text with its trailing zeros cut.
+  const cases: [string, { text: string; kind: SlotKind; value: number; step: number; path: string }, string][] = [
+    ["per100, noun from the field", { text: "3 blunders per 100 moves", kind: "per100", value: 3, step: 1, path: "errors.blunderPer100" }, "3.0 blunders per 100 moves"],
+    ["per100, all errors", { text: "12 errors per 100 moves", kind: "per100", value: 12, step: 2, path: "rows[1].per100Moves" }, "12.0 errors per 100 moves"],
+    ["per100 that was singular", { text: "1 mistake per 100 moves", kind: "per100", value: 1, step: 1, path: "errors.mistakePer100" }, "1.0 mistakes per 100 moves"],
+    ["per100 of a candidate: the noun the stored text carries", { text: "3 blunders per 100 moves", kind: "per100", value: 3, step: 2, path: "candidates[0].baseline" }, "3.0 blunders per 100 moves"],
+    ["per100 of a candidate, singular in the text", { text: "1 inaccuracy per 100 moves", kind: "per100", value: 1, step: 2, path: "candidates[4].value" }, "1.0 inaccuracies per 100 moves"],
+    ["perGame", { text: "7 errors per game", kind: "perGame", value: 7, step: 3, path: "openings[0].errorsPerGame" }, "7.00 errors per game"],
+    ["perGame of a candidate", { text: "6.5 errors per game", kind: "perGame", value: 6.5, step: 2, path: "candidates[1].value" }, "6.50 errors per game"],
+    ["percent", { text: "93%", kind: "percent", value: 93, step: 1, path: "accuracyPct.white" }, "93.0%"],
+    ["percent, a whole gap", { text: "83%", kind: "percent", value: 83, step: 2, path: "candidates[0].gapPct" }, "83%"],
+    ["score", { text: "50% of the points", kind: "score", value: 50, step: 1, path: "byColor.black.scorePct" }, "50.0% of the points"],
+    ["score of a candidate", { text: "40% of the points", kind: "score", value: 40, step: 2, path: "candidates[2].value" }, "40.0% of the points"],
+    ["share", { text: "88% of your blunders", kind: "share", value: 88, step: 4, path: "rows[1].blunderSharePct" }, "88.0% of your blunders"],
+    ["share of all errors", { text: "96.4% of your errors", kind: "share", value: 96.4, step: 4, path: "rows[1].shareOfErrorsPct" }, "96.4% of your errors"],
+    ["playedShare", { text: "50% of games", kind: "playedShare", value: 50, step: 5, path: "played.playedSharePct" }, "50.0% of games"],
+    ["winPoints", { text: "60 win-chance points", kind: "winPoints", value: 60, step: 3, path: "examples[0].winPctLost" }, "60.0 win-chance points"],
+    // Kinds whose text doesn't change.
+    ["a kind count keeps its noun", { text: "9 blunders", kind: "count", value: 9, step: 4, path: "rows[0].blunder" }, "9 blunders"],
+    ["a bare count", { text: "1,234", kind: "count", value: 1234, step: 1, path: "analysedGames" }, "1,234"],
+    ["a move number", { text: "move 59", kind: "moveNumber", value: 59, step: 3, path: "examples[0].moveNumber" }, "move 59"],
+    ["a clock", { text: "4 seconds", kind: "seconds", value: 4, step: 3, path: "examples[0].clockLeftSeconds" }, "4 seconds"],
+    ["a rating", { text: "2850", kind: "rating", value: 2850, step: 1, path: "currentRatings.blitz" }, "2850"],
+    ["position games", { text: "1,336,070 games", kind: "positionGames", value: 1336070, step: 5, path: "positionGames" }, "1,336,070 games"],
+  ];
+  for (const [name, slot, want] of cases) it(`${name}: "${slot.text}" → "${want}"`, () => assert.equal(storedSlotText(slot), want));
+
+  it("every kind is covered above", () => {
+    assert.deepEqual(new Set(cases.map((c) => c[1].kind)), new Set(SLOT_KINDS));
+  });
+
+  it("gives exactly what a new answer would get for the same field", () => {
+    const data = {
+      errors: { per100Moves: 12, blunderPer100: 3, perGame: 5 },
+      byColor: { black: { scorePct: 50 } },
+      accuracyPct: { white: 93 },
+      candidates: [{ measure: "mistakePer100", unit: "per100", value: 4, baseline: 2, gapPct: 100 }],
+      examples: [{ ply: 117, moveNumber: 59, winPctLost: 60, clockLeftSeconds: 4 }],
+    };
+    const log: ToolLog = new Map([[1, { ok: true, tool: "t", data }]]);
+    for (const path of ["errors.per100Moves", "errors.blunderPer100", "errors.perGame", "byColor.black.scorePct", "accuracyPct.white", "candidates[0].value", "candidates[0].baseline", "candidates[0].gapPct", "examples[0].winPctLost", "examples[0].ply", "examples[0].clockLeftSeconds"]) {
+      const r = fillSlot({ name: "a", step: 1, path }, log);
+      assert.ok(r.ok, path);
+      assert.equal(storedSlotText(r.slot), r.slot.text, path);
+    }
+  });
+
+  it("what isn't a stored slot it can format keeps its stored text", () => {
+    assert.equal(storedSlotText({ text: "7 errors per 100 moves", kind: "per100" }), "7 errors per 100 moves"); // no value
+    assert.equal(storedSlotText({ text: "7 things", kind: "weird", value: 7, path: "a.b" }), "7 things"); // unknown kind
+    assert.equal(storedSlotText({ text: "7", kind: "per100", value: 7, path: "candidates[0].value" }), "7"); // no noun to be found
+    assert.equal(storedSlotText({ text: "x", kind: "percent", value: Number.NaN, path: "a" }), "x");
+    assert.equal(storedSlotText({ text: "50%", kind: "percent", value: 50 }), "50.0%"); // no path: the kind is enough
+    assert.equal(storedSlotText(null), "");
+    assert.equal(storedSlotText({ kind: "constructor", value: 1, text: "1" }), "1");
   });
 });

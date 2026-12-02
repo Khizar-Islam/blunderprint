@@ -182,19 +182,31 @@ export function resolvePath(data: unknown, path: string): Resolved {
 // ---------------------------------------------------------------------------------------------
 // Formatting: the kind decides the rounding and the unit. Never more than 2 decimals, never a
 // 0-1 ratio (the tools give percentages as 0-100).
+//
+// A kind ALWAYS shows the same number of decimals, the ones the dashboard and the report show
+// (2 Dec 2026): a rate per 100 moves, a percentage, a share, a score and win-chance points one
+// ("3.0 blunders per 100 moves", "50.0% of the points"), a rate per game two ("7.00 errors per
+// game"). Before, trailing zeros were cut, so the demo answer said "6.8 blunders per 100 moves,
+// against 3 blunders per 100 moves overall" while every other page said 3.0. The one exception
+// is a field that is a whole number by construction (a candidate's gapPct): it stays whole.
 
-const trimZeros = (s: string) => (s.includes(".") ? s.replace(/\.?0+$/, "") : s);
-const fixed = (n: number, decimals: number) => trimZeros(n.toFixed(decimals));
+const fixed = (n: number, decimals: number) => {
+  const s = n.toFixed(decimals);
+  return Number(s) === 0 ? s.replace(/^-/, "") : s; // never "-0.0"
+};
 const int = (n: number) => Math.round(n);
+// Percentages the tools round to a whole number: shown whole ("35%"), as the report shows them.
+const WHOLE_PERCENT_KEYS: ReadonlySet<string> = new Set(["gapPct"]);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-// "1 blunder", "6.8 blunders".
+// "1 blunder", "9 blunders"; a rate is always plural ("1.0 blunders per 100 moves").
 const counted = (n: string, noun: RateNoun) => `${n} ${n === "1" ? SINGULAR[noun] : noun}`;
 
-export function formatSlot(value: number, kind: SlotKind, noun?: RateNoun): string {
+// `key`: the field the number was read from, when known (only gapPct changes anything).
+export function formatSlot(value: number, kind: SlotKind, noun?: RateNoun, key?: string): string {
   switch (kind) {
     case "percent":
-      return `${fixed(value, 1)}%`;
+      return key !== undefined && WHOLE_PERCENT_KEYS.has(key) ? `${int(value)}%` : `${fixed(value, 1)}%`;
     case "score":
       return `${fixed(value, 1)}% of the points`;
     case "share":
@@ -235,9 +247,9 @@ export function formatSlot(value: number, kind: SlotKind, noun?: RateNoun): stri
 export const SLOT_KIND_EXAMPLES: Record<SlotKind, string> = {
   percent: `"54.2%"`,
   score: `"54.2% of the points"`,
-  share: `"88% of your blunders", "96.4% of your errors"`,
-  per100: `"7.9 errors per 100 moves", "6.8 blunders per 100 moves"`,
-  perGame: `"1.25 errors per game"`,
+  share: `"88.0% of your blunders", "96.4% of your errors"`,
+  per100: `"7.9 errors per 100 moves", "3.0 blunders per 100 moves"`,
+  perGame: `"1.25 errors per game", "2.00 errors per game"`,
   count: `"37" (no unit: write the noun yourself, "{{a}} games")`,
   moveNumber: `"move 23"`,
   seconds: `"12 seconds", "1 minute 5 seconds"`,
@@ -275,9 +287,40 @@ export function fillSlot(slot: SlotRef, log: ToolLog): { ok: true; slot: FilledS
   const path = r.viaPly ? slot.path.replace(/ply$/, "moveNumber") : slot.path;
   return {
     ok: true,
-    slot: { text: formatSlot(r.value, r.kind, r.noun), kind: r.kind, value: r.value, step: slot.step, path },
+    slot: { text: formatSlot(r.value, r.kind, r.noun, r.key), kind: r.kind, value: r.value, step: slot.step, path },
     ...(r.viaPly ? { note: `slot {{${slot.name}}}: ply shown as its move number` } : {}),
   };
+}
+
+// The text of a slot as it is STORED in an answer, written again from its value and kind with
+// today's formatting, so an answer saved before a formatting change reads like a new one with no
+// AI call (answerStore.ts toPublicAnswer; the demo script's printing). What it counts (the noun)
+// comes from the field its path ends at; a candidate's value / baseline (whose noun came from
+// the candidate's `measure`, which isn't stored) keeps the noun code wrote into the stored text.
+// Anything that isn't a stored slot of a known kind with a finite value keeps its stored text.
+const NOUN_IN_TEXT = /\b(errors?|blunders?|mistakes?|inaccurac(?:y|ies))\b/;
+const NOUN_OF_WORD: Record<string, RateNoun> = {
+  error: "errors",
+  errors: "errors",
+  blunder: "blunders",
+  blunders: "blunders",
+  mistake: "mistakes",
+  mistakes: "mistakes",
+  inaccuracy: "inaccuracies",
+  inaccuracies: "inaccuracies",
+};
+export function storedSlotText(slot: unknown): string {
+  const s = (slot ?? {}) as { text?: unknown; kind?: unknown; value?: unknown; path?: unknown };
+  const text = typeof s.text === "string" ? s.text : "";
+  if (typeof s.value !== "number" || !Number.isFinite(s.value) || !SLOT_KINDS.includes(s.kind as SlotKind)) return text;
+  const kind = s.kind as SlotKind;
+  const key = typeof s.path === "string" ? parsePath(s.path)?.findLast((p) => typeof p === "string") : undefined;
+  const fromKey = typeof key === "string" && Object.hasOwn(NOUN_BY_KEY, key) ? NOUN_BY_KEY[key] : undefined;
+  const word = NOUN_IN_TEXT.exec(text)?.[1];
+  const noun = fromKey ?? (word ? NOUN_OF_WORD[word] : undefined);
+  // A kind that needs a noun, with none to be found (never expected): leave the stored text.
+  if ((kind === "per100" || kind === "perGame" || kind === "share") && !noun) return text;
+  return formatSlot(s.value, kind, noun, typeof key === "string" ? key : undefined);
 }
 
 // The placeholders in a sentence: "{{a}} and {{b2}}" → ["a", "b2"].

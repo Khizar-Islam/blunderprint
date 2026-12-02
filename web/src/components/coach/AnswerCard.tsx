@@ -34,6 +34,7 @@ const FIGURE_AFTER_MS = 250; // a figure's rule starts drawing this long after i
 
 export function AnswerCard({
   entry,
+  number,
   platform,
   username,
   onFinished,
@@ -42,6 +43,7 @@ export function AnswerCard({
   retryDisabled,
 }: {
   entry: AskEntry;
+  number: number; // this question's place in the visit, from 1 (askHistory.ts questionNumber)
   platform: Platform;
   username: string;
   onFinished: (run: PublicRun) => void;
@@ -57,7 +59,7 @@ export function AnswerCard({
     >
       <p className="flex items-baseline gap-3 text-base text-ink">
         <span className="font-mono text-xs text-graphite/70" aria-hidden="true">
-          Q.
+          {number}.
         </span>
         <span className="font-medium">{entry.question}</span>
       </p>

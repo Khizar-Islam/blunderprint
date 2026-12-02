@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { CoachAnswer, PublicRun } from "./api";
-import { EMPTY_HISTORY, isBusy, lastEntry, reduceAsk, type AskEvent, type AskHistory } from "./askHistory";
+import { EMPTY_HISTORY, isBusy, lastEntry, questionNumber, reduceAsk, type AskEvent, type AskHistory } from "./askHistory";
 
 const answer = (question: string): CoachAnswer => ({
   id: "a1",
@@ -13,7 +13,7 @@ const answer = (question: string): CoachAnswer => ({
   analysedGames: 20,
   outcome: "answer",
   sentences: ["You make {{a}}."],
-  slots: { a: { text: "7 errors per 100 moves", kind: "per100" } },
+  slots: { a: { text: "7.0 errors per 100 moves", kind: "per100" } },
   evidence: [],
 });
 const run = (id: string, status: PublicRun["status"], extra: Partial<PublicRun> = {}): PublicRun => ({ id, status, rev: 1, attempt: 1, model: "m", steps: [], ...extra });
@@ -102,5 +102,28 @@ describe("reduceAsk", () => {
   test("events for an unknown entry change nothing", () => {
     const h = play([{ type: "submit", question: "Q1" }]);
     assert.equal(reduceAsk(h, { type: "accepted", id: 9, runId: "r", token: "t" }), h);
+  });
+});
+
+describe("questionNumber: the number on a question's card", () => {
+  test("the first question of a visit is 1, never 0", () => {
+    const h = play([{ type: "submit", question: "Q1" }]);
+    assert.equal(questionNumber(h, lastEntry(h)!.id), 1);
+  });
+  test("questions count up in the order they were asked, whatever became of them", () => {
+    let h = play([
+      { type: "submit", question: "Q1" },
+      { type: "cached", id: 1, answer: answer("Q1"), trace: null },
+      { type: "submit", question: "Q2" },
+      { type: "refused", id: 2, error: { code: "busy", message: "Busy." } },
+      { type: "submit", question: "Q3" },
+    ]);
+    assert.deepEqual(h.entries.map((e) => questionNumber(h, e.id)), [1, 2, 3]);
+    // A failed question asked again keeps its card and its number.
+    h = play([{ type: "cached", id: 3, answer: answer("Q3"), trace: null }, { type: "retry", id: 2 }], h);
+    assert.deepEqual(h.entries.map((e) => [e.question, questionNumber(h, e.id)]), [["Q1", 1], ["Q2", 2], ["Q3", 3]]);
+  });
+  test("an id that isn't in the history has no number", () => {
+    assert.equal(questionNumber(EMPTY_HISTORY, 1), 0);
   });
 });

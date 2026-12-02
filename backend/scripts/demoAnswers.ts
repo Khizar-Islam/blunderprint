@@ -33,6 +33,7 @@ import { Player, PLATFORMS, type Platform } from "../src/db/models/player.js";
 import { Report } from "../src/db/models/report.js";
 import { createQueue } from "../src/jobs/queue.js";
 import { demoKeyParts } from "../src/lib/demo.js";
+import { storedSlotText } from "../src/agent/slots.js";
 
 function fail(message: string): never {
   console.error(message);
@@ -131,8 +132,8 @@ try {
       console.log(`           cannot_answer (${a.reason})`);
       continue;
     }
-    const slots = (a.slots ?? {}) as Record<string, { text: string }>;
-    for (const s of a.sentences) console.log(`           ${s.replace(/\{\{(\w+)\}\}/g, (_, n: string) => `[${slots[n]?.text ?? "?"}]`)}`);
+    const slots = (a.slots ?? {}) as Record<string, unknown>;
+    for (const s of a.sentences) console.log(`           ${s.replace(/\{\{(\w+)\}\}/g, (_, n: string) => `[${slots[n] ? storedSlotText(slots[n]) : "?"}]`)}`);
     for (const e of a.evidence) console.log(`           cites move ${e.moveNumber}: ${e.played} (better ${e.betterMove ?? "?"}), ${e.winPctLost} win-chance points`);
     if (a.removed?.length) console.log(`           changed or removed by code: ${a.removed.join("; ")}`);
     console.log(`           ${a.evidence.length} evidence position(s); expiresAt ${a.expiresAt ? "SET (not kept!)" : "none (kept)"}`);

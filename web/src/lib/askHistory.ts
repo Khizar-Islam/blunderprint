@@ -48,6 +48,10 @@ export type AskEvent =
 
 export const isBusy = (h: AskHistory) => h.entries.some((e) => e.status === "sending" || e.status === "streaming");
 
+// The number a question's card shows: its place among this visit's questions, counted from 1
+// (the first question is "1."). 0 when the id isn't in the history, which no card ever shows.
+export const questionNumber = (h: AskHistory, id: number): number => h.entries.findIndex((e) => e.id === id) + 1;
+
 // The entry a submit just created (its id), so the caller can send it.
 export const lastEntry = (h: AskHistory): AskEntry | undefined => h.entries.at(-1);
 

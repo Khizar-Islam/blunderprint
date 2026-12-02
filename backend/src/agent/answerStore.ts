@@ -3,7 +3,7 @@ import { AgentRun } from "../db/models/agentRun.js";
 import { Answer, ANSWER_TTL_MS, type AnswerDoc } from "../db/models/answer.js";
 import { CANNOT_ANSWER_MESSAGES, type CannotAnswerReason, type VerifiedAnswer } from "./ask.js";
 import { evidenceGames, sanToUci, type StoredEvidence } from "./reportStore.js";
-import type { SlotKind } from "./slots.js";
+import { storedSlotText, type SlotKind } from "./slots.js";
 
 // Saving a verified "Ask the coach" answer, and the shape the page gets. Like a report, the
 // evidence is stored ready to draw (FEN, moves in SAN and UCI, colour, facts, ribbon).
@@ -137,8 +137,10 @@ export function toPublicAnswer(doc: AnswerDoc | AnswerLike): PublicAnswer {
     outcome: d.outcome === "cannot_answer" ? "cannot_answer" : "answer",
     ...(reason ? { reason, message: CANNOT_ANSWER_MESSAGES[reason] } : {}),
     sentences: [...(d.sentences ?? [])],
-    // Only the text and kind: the raw value stays on the server.
-    slots: Object.fromEntries(Object.entries(slots).map(([name, s]) => [name, { text: s.text, kind: s.kind }])),
+    // Only the text and kind: the raw value stays on the server. The text is written again from
+    // the stored value and kind (storedSlotText), so an answer saved under an older number format
+    // reads like one saved today.
+    slots: Object.fromEntries(Object.entries(slots).map(([name, s]) => [name, { text: storedSlotText(s), kind: s.kind }])),
     evidence: (d.evidence ?? []) as StoredEvidence[],
   };
 }

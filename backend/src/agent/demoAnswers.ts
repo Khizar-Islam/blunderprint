@@ -11,6 +11,7 @@ import { ASK_PROMPT_VERSION, questionKey } from "./ask.js";
 import { keepAnswer } from "./answerStore.js";
 import { analysedBasis } from "./basis.js";
 import type { CoachRuntime } from "./coach.js";
+import { storedSlotText } from "./slots.js";
 
 // The demo player's pre-answers (Stage 6 chunk C, npm run demo:answers → scripts/demoAnswers.ts).
 // Each question goes through the REAL job path: startAskRun creates the run and enqueues the `ask`
@@ -101,11 +102,11 @@ export async function preAnswer({
     const started = await startAskRun(queue, playerId, coach.modelName, question, undefined, { force });
     const result: PreAnswerResult = { question, status: "unfinished", runId: started.runId, ownJob: started.created };
     if (cached) {
-      const slots = (cached.slots ?? {}) as Record<string, { text?: string }>;
+      const slots = (cached.slots ?? {}) as Record<string, unknown>;
       result.previous = {
         answerId: String(cached._id),
         runId: String(cached.runId),
-        sentences: cached.sentences.map((s) => s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, n: string) => slots[n]?.text ?? "?")),
+        sentences: cached.sentences.map((s) => s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, n: string) => (slots[n] ? storedSlotText(slots[n]) : "?"))),
       };
     }
     if (started.created) {

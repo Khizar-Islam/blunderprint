@@ -191,7 +191,7 @@ describe("POST /ask end to end", () => {
     assert.equal(run.answer.runId, runId);
     assert.equal(run.answer.sentences.length, 2);
     // The figure was written by code from the profile, with its unit, and only text + kind go out.
-    assert.deepEqual(run.answer.slots, { a: { text: "7 errors per 100 moves", kind: "per100" } });
+    assert.deepEqual(run.answer.slots, { a: { text: "7.0 errors per 100 moves", kind: "per100" } });
     assert.ok(run.answer.evidence.length >= 2);
     assert.equal(run.answer.evidence[0]!.playedUci, "g1f3");
     assert.ok(run.answer.evidence[0]!.ribbon);

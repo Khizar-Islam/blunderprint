@@ -189,6 +189,35 @@ describe("toPublicAnswer", () => {
     assert.equal(pub.message, undefined);
   });
 
+  it("an answer saved under the old number format is read with today's (2 Dec 2026), and the stored document isn't touched", async () => {
+    // The demo's time-trouble answer as it was saved on 1 Dec 2026: trailing zeros cut.
+    const saved = await saveAnswer(
+      answerInput({
+        answer: answerOf({
+          sentences: ["When you're short on time your blunder rate is {{a}}, against {{b}} overall.", "On {{c}} you lost {{d}}.", "You score {{e}} and your accuracy is {{f}}."],
+          slots: {
+            a: { text: "6.8 blunders per 100 moves", kind: "per100", value: 6.8, step: 3, path: "rows[3].blunderPer100" },
+            b: { text: "3 blunders per 100 moves", kind: "per100", value: 3, step: 1, path: "errors.blunderPer100" },
+            c: { text: "move 59", kind: "moveNumber", value: 59, step: 4, path: "examples[0].moveNumber" },
+            d: { text: "60.3 win-chance points", kind: "winPoints", value: 60.3, step: 4, path: "examples[0].winPctLost" },
+            e: { text: "50% of the points", kind: "score", value: 50, step: 1, path: "byColor.black.scorePct" },
+            f: { text: "93%", kind: "percent", value: 93, step: 1, path: "accuracyPct.black" },
+          },
+        }),
+      }),
+    );
+    assert.deepEqual(toPublicAnswer(saved).slots, {
+      a: { text: "6.8 blunders per 100 moves", kind: "per100" },
+      b: { text: "3.0 blunders per 100 moves", kind: "per100" },
+      c: { text: "move 59", kind: "moveNumber" },
+      d: { text: "60.3 win-chance points", kind: "winPoints" },
+      e: { text: "50.0% of the points", kind: "score" },
+      f: { text: "93.0%", kind: "percent" },
+    });
+    const stored = await Answer.findById(saved._id).lean();
+    assert.equal((stored!.slots as Record<string, { text: string }>).b!.text, "3 blunders per 100 moves");
+  });
+
   it("a refusal shows the fixed message for its reason; an unknown or missing reason falls back to no_data", async () => {
     const refused = answerOf({ outcome: "cannot_answer", reason: "too_few_games", sentences: [], slots: {}, removed: [] });
     const pub = toPublicAnswer(await saveAnswer(answerInput({ answer: refused })));

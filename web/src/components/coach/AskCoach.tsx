@@ -4,7 +4,7 @@ import { useReducedMotion } from "motion/react";
 import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, askQuestion, type CoachInfo, type Platform, type PublicRun } from "@/lib/api";
 import { boxEnabled, canSend, chipEnabled, cleanQuestion, counter, questionKeyText } from "@/lib/ask";
-import { EMPTY_HISTORY, isBusy, reduceAsk } from "@/lib/askHistory";
+import { EMPTY_HISTORY, isBusy, questionNumber, reduceAsk } from "@/lib/askHistory";
 import { AnswerCard } from "./AnswerCard";
 
 // "Ask the coach" (Stage 6 chunk C), under the report on the coach page, for any player with
@@ -187,6 +187,7 @@ export function AskCoach({ platform, username, info }: { platform: Platform; use
             <li key={entry.id}>
               <AnswerCard
                 entry={entry}
+                number={questionNumber(history, entry.id)}
                 platform={platform}
                 username={username}
                 onFinished={(run) => finished(entry.id, run)}

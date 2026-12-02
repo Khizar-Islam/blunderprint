@@ -117,7 +117,7 @@ describe("verifyAnswer", () => {
     );
     assert.deepEqual(issues, []);
     assert.equal(output.outcome, "answer");
-    assert.equal(output.slots.a!.text, "7 errors per 100 moves"); // 21 errors in 300 moves, as code formats it
+    assert.equal(output.slots.a!.text, "7.0 errors per 100 moves"); // 21 errors in 300 moves, as code formats it
     assert.equal(output.evidence.length, 2);
     assert.equal(output.evidence[0]!.played, "Nf3");
     assert.equal(output.evidence[0]!.facts.phase, "endgame");
@@ -334,7 +334,7 @@ describe("runTask with the ask task", () => {
     assert.equal(result.status, "done");
     const out = result.output as VerifiedAnswer;
     assert.equal(out.outcome, "answer");
-    assert.equal(out.slots.a!.text, "7 errors per 100 moves");
+    assert.equal(out.slots.a!.text, "7.0 errors per 100 moves");
     assert.equal(out.evidence.length, 2);
     for (const r of requests) assert.equal(r.system, ASK_SYSTEM_PROMPT);
     assert.ok(requests[0]!.tools?.length);
@@ -515,7 +515,7 @@ describe("a slot at an example's ply; a score slot (no prompt change)", () => {
     assert.deepEqual(issues, []);
     const a = (output.slots as Record<string, FilledSlot>).a!;
     assert.equal(a.kind, "score");
-    assert.equal(a.text, `${String(Math.round(white * 10) / 10)}% of the points`);
+    assert.equal(a.text, `${(Math.round(white * 10) / 10).toFixed(1)}% of the points`);
   });
 });
 

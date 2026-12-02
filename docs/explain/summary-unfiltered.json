@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-11-03T10:45:49.497Z",
-  "mongoVersion": "8.0.36",
+  "generatedAt": "2026-12-02T08:00:24.291Z",
+  "mongoVersion": "8.0.39-patch-a3d00565977",
   "player": "lichess:DrNykterstein",
   "filters": {},
   "index": "{ playerId: 1, playedAt: -1, _id: -1 }",
   "games": 200,
-  "analysed": 170,
+  "analysed": 200,
   "indexScans": [
     "playerId_1_playedAt_-1__id_-1"
   ],
@@ -13,16 +13,16 @@
   "inMemorySort": false,
   "keysExamined": 200,
   "docsExamined": 200,
-  "executionTimeMillis": 36,
+  "executionTimeMillis": 53,
   "roundTripMs": {
     "runs": [
-      207,
-      129,
-      125,
-      131,
-      115
+      256,
+      232,
+      232,
+      148,
+      147
     ],
-    "median": 129,
+    "median": 232,
     "from": "my laptop (Karachi) to Atlas (Singapore)"
   },
   "explain": {
@@ -38,9 +38,9 @@
               }
             },
             "indexFilterSet": false,
-            "queryHash": "7C4EFA18",
-            "planCacheShapeHash": "7C4EFA18",
-            "planCacheKey": "01AD787A",
+            "queryHash": "D836D617",
+            "planCacheShapeHash": "D836D617",
+            "planCacheKey": "E7D7B810",
             "optimizationTimeMillis": 6,
             "maxIndexedOrSolutionsReached": false,
             "maxIndexedAndSolutionsReached": false,
@@ -50,19 +50,18 @@
               "isCached": true,
               "stage": "PROJECTION_DEFAULT",
               "transformBy": {
-                "_id": true,
-                "playedAt": true,
-                "color": true,
-                "result": true,
-                "speed": true,
-                "timeControl": true,
-                "plies": true,
-                "opening": true,
-                "features": true,
-                "analysis": {
-                  "status": true,
-                  "classifications": true
-                }
+                "_id": 1,
+                "analysis.accuracy": 1,
+                "analysis.classifications": 1,
+                "analysis.status": 1,
+                "color": 1,
+                "features": 1,
+                "opening": 1,
+                "playedAt": 1,
+                "plies": 1,
+                "result": 1,
+                "speed": 1,
+                "timeControl": 1
               },
               "inputStage": {
                 "stage": "FETCH",
@@ -112,19 +111,18 @@
                 "inputStage": {
                   "stage": "PROJECTION_DEFAULT",
                   "transformBy": {
-                    "_id": true,
-                    "playedAt": true,
-                    "color": true,
-                    "result": true,
-                    "speed": true,
-                    "timeControl": true,
-                    "plies": true,
-                    "opening": true,
-                    "features": true,
-                    "analysis": {
-                      "status": true,
-                      "classifications": true
-                    }
+                    "_id": 1,
+                    "analysis.accuracy": 1,
+                    "analysis.classifications": 1,
+                    "analysis.status": 1,
+                    "color": 1,
+                    "features": 1,
+                    "opening": 1,
+                    "playedAt": 1,
+                    "plies": 1,
+                    "result": 1,
+                    "speed": 1,
+                    "timeControl": 1
                   },
                   "inputStage": {
                     "stage": "FETCH",
@@ -169,19 +167,18 @@
                 "inputStage": {
                   "stage": "PROJECTION_DEFAULT",
                   "transformBy": {
-                    "_id": true,
-                    "playedAt": true,
-                    "color": true,
-                    "result": true,
-                    "speed": true,
-                    "timeControl": true,
-                    "plies": true,
-                    "opening": true,
-                    "features": true,
-                    "analysis": {
-                      "status": true,
-                      "classifications": true
-                    }
+                    "_id": 1,
+                    "analysis.accuracy": 1,
+                    "analysis.classifications": 1,
+                    "analysis.status": 1,
+                    "color": 1,
+                    "features": 1,
+                    "opening": 1,
+                    "playedAt": 1,
+                    "plies": 1,
+                    "result": 1,
+                    "speed": 1,
+                    "timeControl": 1
                   },
                   "inputStage": {
                     "stage": "FETCH",
@@ -226,19 +223,18 @@
                 "inputStage": {
                   "stage": "PROJECTION_DEFAULT",
                   "transformBy": {
-                    "_id": true,
-                    "playedAt": true,
-                    "color": true,
-                    "result": true,
-                    "speed": true,
-                    "timeControl": true,
-                    "plies": true,
-                    "opening": true,
-                    "features": true,
-                    "analysis": {
-                      "status": true,
-                      "classifications": true
-                    }
+                    "_id": 1,
+                    "analysis.accuracy": 1,
+                    "analysis.classifications": 1,
+                    "analysis.status": 1,
+                    "color": 1,
+                    "features": 1,
+                    "opening": 1,
+                    "playedAt": 1,
+                    "plies": 1,
+                    "result": 1,
+                    "speed": 1,
+                    "timeControl": 1
                   },
                   "inputStage": {
                     "stage": "FETCH",
@@ -276,14 +272,14 @@
           "executionStats": {
             "executionSuccess": true,
             "nReturned": 200,
-            "executionTimeMillis": 36,
+            "executionTimeMillis": 53,
             "totalKeysExamined": 200,
             "totalDocsExamined": 200,
             "executionStages": {
               "isCached": true,
               "stage": "PROJECTION_DEFAULT",
               "nReturned": 200,
-              "executionTimeMillisEstimate": 3,
+              "executionTimeMillisEstimate": 0,
               "works": 201,
               "advanced": 200,
               "needTime": 0,
@@ -292,24 +288,23 @@
               "restoreState": 3,
               "isEOF": 1,
               "transformBy": {
-                "_id": true,
-                "playedAt": true,
-                "color": true,
-                "result": true,
-                "speed": true,
-                "timeControl": true,
-                "plies": true,
-                "opening": true,
-                "features": true,
-                "analysis": {
-                  "status": true,
-                  "classifications": true
-                }
+                "_id": 1,
+                "analysis.accuracy": 1,
+                "analysis.classifications": 1,
+                "analysis.status": 1,
+                "color": 1,
+                "features": 1,
+                "opening": 1,
+                "playedAt": 1,
+                "plies": 1,
+                "result": 1,
+                "speed": 1,
+                "timeControl": 1
               },
               "inputStage": {
                 "stage": "FETCH",
                 "nReturned": 200,
-                "executionTimeMillisEstimate": 3,
+                "executionTimeMillisEstimate": 0,
                 "works": 201,
                 "advanced": 200,
                 "needTime": 0,
@@ -368,7 +363,32 @@
           }
         },
         "nReturned": 200,
-        "executionTimeMillisEstimate": 1
+        "executionTimeMillisEstimate": 2
+      },
+      {
+        "$project": {
+          "_id": true,
+          "playedAt": true,
+          "color": true,
+          "result": true,
+          "speed": true,
+          "timeControl": true,
+          "plies": true,
+          "features": true,
+          "opening": {
+            "$ifNull": [
+              "$features.opening",
+              "$opening"
+            ]
+          },
+          "analysis": {
+            "status": true,
+            "classifications": true,
+            "accuracy": true
+          }
+        },
+        "nReturned": 200,
+        "executionTimeMillisEstimate": 3
       },
       {
         "$facet": {
@@ -376,7 +396,7 @@
             {
               "$internalFacetTeeConsumer": {},
               "nReturned": 200,
-              "executionTimeMillisEstimate": 1
+              "executionTimeMillisEstimate": 3
             },
             {
               "$group": {
@@ -397,7 +417,7 @@
                             "$eq": [
                               "$features.version",
                               {
-                                "$const": 1
+                                "$const": 2
                               }
                             ]
                           },
@@ -417,6 +437,33 @@
                     ]
                   }
                 },
+                "accuracy": {
+                  "$avg": {
+                    "$cond": [
+                      {
+                        "$and": [
+                          {
+                            "$eq": [
+                              "$features.version",
+                              {
+                                "$const": 2
+                              }
+                            ]
+                          },
+                          {
+                            "$not": [
+                              "$features.error"
+                            ]
+                          }
+                        ]
+                      },
+                      "$analysis.accuracy",
+                      {
+                        "$const": null
+                      }
+                    ]
+                  }
+                },
                 "firstPlayedAt": {
                   "$min": "$playedAt"
                 },
@@ -427,17 +474,18 @@
               "maxAccumulatorMemoryUsageBytes": {
                 "games": 128,
                 "analysed": 128,
+                "accuracy": 104,
                 "firstPlayedAt": 72,
                 "lastPlayedAt": 72
               },
-              "totalOutputDataSizeBytes": 341,
+              "totalOutputDataSizeBytes": 373,
               "usedDisk": false,
               "spills": 0,
               "spilledDataStorageSize": 0,
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
               "nReturned": 1,
-              "executionTimeMillisEstimate": 1
+              "executionTimeMillisEstimate": 3
             }
           ],
           "openings": [
@@ -506,7 +554,7 @@
                             "$eq": [
                               "$features.version",
                               {
-                                "$const": 1
+                                "$const": 2
                               }
                             ]
                           },
@@ -542,19 +590,19 @@
                 }
               },
               "maxAccumulatorMemoryUsageBytes": {
-                "games": 14720,
-                "wins": 14720,
-                "draws": 14720,
-                "analysed": 14720,
-                "mistakes": 14720
+                "games": 17024,
+                "wins": 17024,
+                "draws": 17024,
+                "analysed": 17024,
+                "mistakes": 17024
               },
-              "totalOutputDataSizeBytes": 78022,
+              "totalOutputDataSizeBytes": 90699,
               "usedDisk": false,
               "spills": 0,
               "spilledDataStorageSize": 0,
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
-              "nReturned": 115,
+              "nReturned": 133,
               "executionTimeMillisEstimate": 2
             },
             {
@@ -565,11 +613,11 @@
                   "_id.name": 1
                 }
               },
-              "totalDataSizeSortedBytesEstimate": 96014,
+              "totalDataSizeSortedBytesEstimate": 111972,
               "usedDisk": false,
               "spills": 0,
               "spilledDataStorageSize": 0,
-              "nReturned": 115,
+              "nReturned": 133,
               "executionTimeMillisEstimate": 2
             },
             {
@@ -595,21 +643,21 @@
                 }
               },
               "maxAccumulatorMemoryUsageBytes": {
-                "name": 8901,
-                "games": 8448,
-                "wins": 8448,
-                "draws": 8448,
-                "analysed": 8448,
-                "mistakes": 8448
+                "name": 11502,
+                "games": 10624,
+                "wins": 10624,
+                "draws": 10624,
+                "analysed": 10624,
+                "mistakes": 10624
               },
-              "totalOutputDataSizeBytes": 30879,
+              "totalOutputDataSizeBytes": 39141,
               "usedDisk": false,
               "spills": 0,
               "spilledDataStorageSize": 0,
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
-              "nReturned": 66,
-              "executionTimeMillisEstimate": 2
+              "nReturned": 83,
+              "executionTimeMillisEstimate": 4
             },
             {
               "$sort": {
@@ -619,12 +667,12 @@
                 },
                 "limit": 25
               },
-              "totalDataSizeSortedBytesEstimate": 13478,
+              "totalDataSizeSortedBytesEstimate": 13490,
               "usedDisk": false,
               "spills": 0,
               "spilledDataStorageSize": 0,
               "nReturned": 25,
-              "executionTimeMillisEstimate": 2
+              "executionTimeMillisEstimate": 4
             }
           ],
           "moves": [
@@ -638,7 +686,7 @@
                 "$and": [
                   {
                     "features.version": {
-                      "$eq": 1
+                      "$eq": 2
                     }
                   },
                   {
@@ -650,7 +698,7 @@
                   }
                 ]
               },
-              "nReturned": 170,
+              "nReturned": 200,
               "executionTimeMillisEstimate": 0
             },
             {
@@ -692,7 +740,7 @@
                   ]
                 }
               },
-              "nReturned": 170,
+              "nReturned": 200,
               "executionTimeMillisEstimate": 0
             },
             {
@@ -923,7 +971,7 @@
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
               "nReturned": 3,
-              "executionTimeMillisEstimate": 1
+              "executionTimeMillisEstimate": 0
             }
           ],
           "byPhase": [
@@ -937,7 +985,7 @@
                 "$and": [
                   {
                     "features.version": {
-                      "$eq": 1
+                      "$eq": 2
                     }
                   },
                   {
@@ -949,22 +997,22 @@
                   }
                 ]
               },
-              "nReturned": 170,
-              "executionTimeMillisEstimate": 0
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 4
             },
             {
               "$unwind": {
                 "path": "$features.mistakes"
               },
-              "nReturned": 853,
-              "executionTimeMillisEstimate": 0
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 4
             },
             {
               "$set": {
                 "m": "$features.mistakes"
               },
-              "nReturned": 853,
-              "executionTimeMillisEstimate": 0
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 4
             },
             {
               "$group": {
@@ -988,7 +1036,7 @@
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
               "nReturned": 9,
-              "executionTimeMillisEstimate": 2
+              "executionTimeMillisEstimate": 4
             },
             {
               "$group": {
@@ -1010,7 +1058,7 @@
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
               "nReturned": 3,
-              "executionTimeMillisEstimate": 2
+              "executionTimeMillisEstimate": 4
             },
             {
               "$project": {
@@ -1022,7 +1070,7 @@
                 }
               },
               "nReturned": 3,
-              "executionTimeMillisEstimate": 2
+              "executionTimeMillisEstimate": 4
             }
           ],
           "bySpeed": [
@@ -1036,7 +1084,7 @@
                 "$and": [
                   {
                     "features.version": {
-                      "$eq": 1
+                      "$eq": 2
                     }
                   },
                   {
@@ -1048,21 +1096,21 @@
                   }
                 ]
               },
-              "nReturned": 170,
-              "executionTimeMillisEstimate": 3
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 2
             },
             {
               "$unwind": {
                 "path": "$features.mistakes"
               },
-              "nReturned": 853,
-              "executionTimeMillisEstimate": 3
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 2
             },
             {
               "$set": {
                 "m": "$features.mistakes"
               },
-              "nReturned": 853,
+              "nReturned": 990,
               "executionTimeMillisEstimate": 3
             },
             {
@@ -1135,7 +1183,7 @@
                 "$and": [
                   {
                     "features.version": {
-                      "$eq": 1
+                      "$eq": 2
                     }
                   },
                   {
@@ -1147,22 +1195,22 @@
                   }
                 ]
               },
-              "nReturned": 170,
-              "executionTimeMillisEstimate": 0
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 2
             },
             {
               "$unwind": {
                 "path": "$features.mistakes"
               },
-              "nReturned": 853,
-              "executionTimeMillisEstimate": 0
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 2
             },
             {
               "$set": {
                 "m": "$features.mistakes"
               },
-              "nReturned": 853,
-              "executionTimeMillisEstimate": 0
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 2
             },
             {
               "$match": {
@@ -1170,8 +1218,8 @@
                   "$exists": true
                 }
               },
-              "nReturned": 852,
-              "executionTimeMillisEstimate": 0
+              "nReturned": 989,
+              "executionTimeMillisEstimate": 4
             },
             {
               "$set": {
@@ -1203,8 +1251,8 @@
                   ]
                 }
               },
-              "nReturned": 852,
-              "executionTimeMillisEstimate": 0
+              "nReturned": 989,
+              "executionTimeMillisEstimate": 6
             },
             {
               "$group": {
@@ -1275,7 +1323,7 @@
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
               "nReturned": 12,
-              "executionTimeMillisEstimate": 5
+              "executionTimeMillisEstimate": 7
             },
             {
               "$group": {
@@ -1297,7 +1345,7 @@
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
               "nReturned": 4,
-              "executionTimeMillisEstimate": 5
+              "executionTimeMillisEstimate": 7
             },
             {
               "$project": {
@@ -1309,7 +1357,7 @@
                 }
               },
               "nReturned": 4,
-              "executionTimeMillisEstimate": 5
+              "executionTimeMillisEstimate": 7
             }
           ],
           "byMoveNumber": [
@@ -1323,7 +1371,7 @@
                 "$and": [
                   {
                     "features.version": {
-                      "$eq": 1
+                      "$eq": 2
                     }
                   },
                   {
@@ -1335,21 +1383,21 @@
                   }
                 ]
               },
-              "nReturned": 170,
+              "nReturned": 200,
               "executionTimeMillisEstimate": 0
             },
             {
               "$unwind": {
                 "path": "$features.mistakes"
               },
-              "nReturned": 853,
+              "nReturned": 990,
               "executionTimeMillisEstimate": 0
             },
             {
               "$set": {
                 "m": "$features.mistakes"
               },
-              "nReturned": 853,
+              "nReturned": 990,
               "executionTimeMillisEstimate": 0
             },
             {
@@ -1367,7 +1415,7 @@
                   ]
                 }
               },
-              "nReturned": 853,
+              "nReturned": 990,
               "executionTimeMillisEstimate": 0
             },
             {
@@ -1500,7 +1548,7 @@
                 "$and": [
                   {
                     "features.version": {
-                      "$eq": 1
+                      "$eq": 2
                     }
                   },
                   {
@@ -1512,27 +1560,30 @@
                   }
                 ]
               },
-              "nReturned": 170,
-              "executionTimeMillisEstimate": 5
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 3
             },
             {
               "$unwind": {
                 "path": "$features.mistakes"
               },
-              "nReturned": 853,
-              "executionTimeMillisEstimate": 5
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 3
             },
             {
               "$set": {
                 "m": "$features.mistakes"
               },
-              "nReturned": 853,
-              "executionTimeMillisEstimate": 5
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 7
             },
             {
               "$group": {
                 "_id": {
-                  "key": "$m.square",
+                  "key": {
+                    "square": "$m.square",
+                    "color": "$color"
+                  },
                   "kind": "$m.kind"
                 },
                 "n": {
@@ -1542,16 +1593,16 @@
                 }
               },
               "maxAccumulatorMemoryUsageBytes": {
-                "n": 23296
+                "n": 38528
               },
-              "totalOutputDataSizeBytes": 89180,
+              "totalOutputDataSizeBytes": 221235,
               "usedDisk": false,
               "spills": 0,
               "spilledDataStorageSize": 0,
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
-              "nReturned": 182,
-              "executionTimeMillisEstimate": 6
+              "nReturned": 301,
+              "executionTimeMillisEstimate": 7
             },
             {
               "$group": {
@@ -1564,16 +1615,16 @@
                 }
               },
               "maxAccumulatorMemoryUsageBytes": {
-                "kinds": 52110
+                "kinds": 87201
               },
-              "totalOutputDataSizeBytes": 65742,
+              "totalOutputDataSizeBytes": 142161,
               "usedDisk": false,
               "spills": 0,
               "spilledDataStorageSize": 0,
               "numBytesSpilledEstimate": 0,
               "spilledRecords": 0,
-              "nReturned": 64,
-              "executionTimeMillisEstimate": 6
+              "nReturned": 120,
+              "executionTimeMillisEstimate": 7
             },
             {
               "$project": {
@@ -1584,15 +1635,98 @@
                   ]
                 }
               },
-              "nReturned": 64,
-              "executionTimeMillisEstimate": 6
+              "nReturned": 120,
+              "executionTimeMillisEstimate": 7
+            }
+          ],
+          "squareWorst": [
+            {
+              "$internalFacetTeeConsumer": {},
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 0
+            },
+            {
+              "$match": {
+                "$and": [
+                  {
+                    "features.version": {
+                      "$eq": 2
+                    }
+                  },
+                  {
+                    "features.error": {
+                      "$not": {
+                        "$exists": true
+                      }
+                    }
+                  }
+                ]
+              },
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 0
+            },
+            {
+              "$unwind": {
+                "path": "$features.mistakes"
+              },
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 0
+            },
+            {
+              "$set": {
+                "m": "$features.mistakes"
+              },
+              "nReturned": 990,
+              "executionTimeMillisEstimate": 0
+            },
+            {
+              "$group": {
+                "_id": {
+                  "square": "$m.square",
+                  "color": "$color"
+                },
+                "cost": {
+                  "$sum": "$m.winDrop"
+                },
+                "worst": {
+                  "$top": {
+                    "output": {
+                      "gameId": "$_id",
+                      "ply": "$m.ply",
+                      "kind": "$m.kind",
+                      "san": "$m.san",
+                      "winDrop": "$m.winDrop",
+                      "fen": "$m.fen",
+                      "best": "$m.best"
+                    },
+                    "sortBy": {
+                      "m.winDrop": -1,
+                      "playedAt": -1,
+                      "_id": -1,
+                      "m.ply": 1
+                    }
+                  }
+                }
+              },
+              "maxAccumulatorMemoryUsageBytes": {
+                "cost": 15360,
+                "worst": 163748
+              },
+              "totalOutputDataSizeBytes": 146684,
+              "usedDisk": false,
+              "spills": 0,
+              "spilledDataStorageSize": 0,
+              "numBytesSpilledEstimate": 0,
+              "spilledRecords": 0,
+              "nReturned": 120,
+              "executionTimeMillisEstimate": 1
             }
           ],
           "ribbons": [
             {
               "$internalFacetTeeConsumer": {},
               "nReturned": 200,
-              "executionTimeMillisEstimate": 1
+              "executionTimeMillisEstimate": 0
             },
             {
               "$match": {
@@ -1612,8 +1746,8 @@
                   }
                 ]
               },
-              "nReturned": 170,
-              "executionTimeMillisEstimate": 1
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 4
             },
             {
               "$project": {
@@ -1622,6 +1756,42 @@
                 "color": true,
                 "result": true,
                 "speed": true,
+                "marks": {
+                  "$cond": [
+                    {
+                      "$and": [
+                        {
+                          "$eq": [
+                            "$features.version",
+                            {
+                              "$const": 2
+                            }
+                          ]
+                        },
+                        {
+                          "$not": [
+                            "$features.error"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "$map": {
+                        "input": "$features.mistakes",
+                        "as": "m",
+                        "in": [
+                          "$$m.ply",
+                          "$$m.square",
+                          "$$m.san",
+                          "$$m.winDrop"
+                        ]
+                      }
+                    },
+                    {
+                      "$const": []
+                    }
+                  ]
+                },
                 "classes": {
                   "$reduce": {
                     "input": "$analysis.classifications",
@@ -1710,16 +1880,16 @@
                   }
                 }
               },
-              "nReturned": 170,
-              "executionTimeMillisEstimate": 9
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 16
             }
           ]
         },
         "nReturned": 1,
-        "executionTimeMillisEstimate": 29
+        "executionTimeMillisEstimate": 45
       }
     ],
-    "queryShapeHash": "359D8BCAB5E58FBB06E0635B25D4863EA15B1A2A35DB6A0E378185DBBD3FA0EE",
+    "queryShapeHash": "F90491F0F2B297C1CD6D9C220F981CF2B71FEA2C09493E7EB3D7FB2E25732626",
     "serverParameters": {
       "internalQueryFacetBufferSizeBytes": 104857600,
       "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
@@ -1754,9 +1924,15 @@
             "speed": 1,
             "timeControl": 1,
             "plies": 1,
-            "opening": 1,
+            "opening": {
+              "$ifNull": [
+                "$features.opening",
+                "$opening"
+              ]
+            },
             "analysis.status": 1,
             "analysis.classifications": 1,
+            "analysis.accuracy": 1,
             "features": 1
           }
         },
@@ -1777,7 +1953,7 @@
                             {
                               "$eq": [
                                 "$features.version",
-                                1
+                                2
                               ]
                             },
                             {
@@ -1789,6 +1965,29 @@
                         },
                         1,
                         0
+                      ]
+                    }
+                  },
+                  "accuracy": {
+                    "$avg": {
+                      "$cond": [
+                        {
+                          "$and": [
+                            {
+                              "$eq": [
+                                "$features.version",
+                                2
+                              ]
+                            },
+                            {
+                              "$not": [
+                                "$features.error"
+                              ]
+                            }
+                          ]
+                        },
+                        "$analysis.accuracy",
+                        null
                       ]
                     }
                   },
@@ -1847,7 +2046,7 @@
                             {
                               "$eq": [
                                 "$features.version",
-                                1
+                                2
                               ]
                             },
                             {
@@ -1917,7 +2116,7 @@
             "moves": [
               {
                 "$match": {
-                  "features.version": 1,
+                  "features.version": 2,
                   "features.error": {
                     "$exists": false
                   }
@@ -2116,7 +2315,7 @@
             "byPhase": [
               {
                 "$match": {
-                  "features.version": 1,
+                  "features.version": 2,
                   "features.error": {
                     "$exists": false
                   }
@@ -2164,7 +2363,7 @@
             "bySpeed": [
               {
                 "$match": {
-                  "features.version": 1,
+                  "features.version": 2,
                   "features.error": {
                     "$exists": false
                   }
@@ -2212,7 +2411,7 @@
             "byClock": [
               {
                 "$match": {
-                  "features.version": 1,
+                  "features.version": 2,
                   "features.error": {
                     "$exists": false
                   }
@@ -2322,7 +2521,7 @@
             "byMoveNumber": [
               {
                 "$match": {
-                  "features.version": 1,
+                  "features.version": 2,
                   "features.error": {
                     "$exists": false
                   }
@@ -2424,7 +2623,7 @@
             "squares": [
               {
                 "$match": {
-                  "features.version": 1,
+                  "features.version": 2,
                   "features.error": {
                     "$exists": false
                   }
@@ -2441,7 +2640,10 @@
               {
                 "$group": {
                   "_id": {
-                    "key": "$m.square",
+                    "key": {
+                      "square": "$m.square",
+                      "color": "$color"
+                    },
                     "kind": "$m.kind"
                   },
                   "n": {
@@ -2469,6 +2671,54 @@
                 }
               }
             ],
+            "squareWorst": [
+              {
+                "$match": {
+                  "features.version": 2,
+                  "features.error": {
+                    "$exists": false
+                  }
+                }
+              },
+              {
+                "$unwind": "$features.mistakes"
+              },
+              {
+                "$set": {
+                  "m": "$features.mistakes"
+                }
+              },
+              {
+                "$group": {
+                  "_id": {
+                    "square": "$m.square",
+                    "color": "$color"
+                  },
+                  "cost": {
+                    "$sum": "$m.winDrop"
+                  },
+                  "worst": {
+                    "$top": {
+                      "sortBy": {
+                        "m.winDrop": -1,
+                        "playedAt": -1,
+                        "_id": -1,
+                        "m.ply": 1
+                      },
+                      "output": {
+                        "gameId": "$_id",
+                        "ply": "$m.ply",
+                        "kind": "$m.kind",
+                        "san": "$m.san",
+                        "winDrop": "$m.winDrop",
+                        "fen": "$m.fen",
+                        "best": "$m.best"
+                      }
+                    }
+                  }
+                }
+              }
+            ],
             "ribbons": [
               {
                 "$match": {
@@ -2489,6 +2739,38 @@
                   "color": 1,
                   "result": 1,
                   "speed": 1,
+                  "marks": {
+                    "$cond": [
+                      {
+                        "$and": [
+                          {
+                            "$eq": [
+                              "$features.version",
+                              2
+                            ]
+                          },
+                          {
+                            "$not": [
+                              "$features.error"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "$map": {
+                          "input": "$features.mistakes",
+                          "as": "m",
+                          "in": [
+                            "$$m.ply",
+                            "$$m.square",
+                            "$$m.san",
+                            "$$m.winDrop"
+                          ]
+                        }
+                      },
+                      []
+                    ]
+                  },
                   "classes": {
                     "$reduce": {
                       "input": "$analysis.classifications",

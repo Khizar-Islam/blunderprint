@@ -68,6 +68,22 @@ await waitFor(page, P.review.ready, 90_000);
 await sleep(3000);
 await shot("review.png");
 
+// 3b. The same game at move 3, where the position panel has statistics (Stage 4): the board and
+//     the right column, so the panel's title, band chips, rows and played-move marker show. The
+//     panel must have its answer; if the statistics aren't available the shot is skipped.
+await page.navigate(base + P["review-opening"].path);
+await waitFor(page, P["review-opening"].ready, 90_000);
+if ((await page.evaluate(`document.querySelector('[data-position-panel]')?.dataset.positionPanel`)) === "answer") {
+  await sleep(3000);
+  await page.evaluate(`scrollTo(0, 0)`);
+  // As wide as the page's two columns, down to the bottom of the board's buttons: the
+  // right column goes on through the whole move list, which this picture isn't about.
+  await shot(
+    "review-positions.png",
+    `(() => { const grid = document.querySelector('[data-position-panel]').closest('.grid'); const g = grid.getBoundingClientRect(); const buttons = [...grid.firstElementChild.querySelectorAll('button')].at(-1).getBoundingClientRect(); return { getBoundingClientRect: () => ({ x: g.x, y: g.y, width: g.width, height: buttons.bottom - g.y - 10 }) }; })()`,
+  );
+} else console.log("skipped review-positions.png: the position statistics aren't available");
+
 // 4. Coach report: the first pattern card with its lens, numbers and evidence boards. A tall
 //    viewport, so every board is near the screen and mounts; then time for the boards to play.
 await viewport(1280, 2400);

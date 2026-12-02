@@ -22,7 +22,7 @@ const DEMO_LINK =
 // How it is built, in one line for a technical reader: each part links to its README section.
 const BUILT = [
   { text: "engine in your browser", href: `${REPO}#2-the-engine-runs-in-your-browser` },
-  { text: "an agent with tools", href: `${REPO}#4-the-coach-agent` },
+  { text: "an agent with tools", href: `${REPO}#5-the-coach-agent` },
   { text: "code checks every claim", href: `${REPO}#verify` },
 ];
 

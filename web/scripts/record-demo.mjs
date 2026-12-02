@@ -11,6 +11,8 @@
 //   ffmpeg -f concat -safe 0 -i frames.txt -vf "setpts=0.96*PTS,fps=30,format=yuv420p" -c:v libx264 -preset slow -crf 16 demo.mp4
 //   ffmpeg -f concat -safe 0 -i frames.txt -vf "setpts=0.96*PTS,fps=10,scale=960:-1:flags=lanczos,palettegen=max_colors=100:stats_mode=full:reserve_transparent=0" pal.png
 //   ffmpeg -f concat -safe 0 -i frames.txt -i pal.png -filter_complex "[0:v]setpts=0.96*PTS,fps=10,scale=960:-1:flags=lanczos[v];[v][1:v]paletteuse=dither=none:diff_mode=rectangle" demo.gif
+// The factor follows the take: setpts = 40 / the take's length (2 Dec 2026: a 47.5 s take, 0.842,
+// which gave a 41.3 s GIF of 9.1 MB).
 // One shared palette of 100 colours keeps the GIF under 10 MB (GitHub shows it inline), but it
 // drops the teal of the better-move arrows (they are a tiny part of the picture). The committed
 // GIF's palette had eight teal shades painted into its unused entries between the last two steps

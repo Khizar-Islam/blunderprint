@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadEnv, parseCorsOrigins, parseDemoPlayers, parseTrustProxyHops } from "./env.js";
+import { loadEnv, parseCorsOrigins, parseDemoPlayers, parseGeminiRelay, parseTrustProxyHops } from "./env.js";
 
 const VALID_URI = "mongodb+srv://user:pass@example.mongodb.net/blunderprint";
 const BASE = { MONGODB_URI: VALID_URI, CONTACT_EMAIL: "dev@example.com" };
@@ -169,6 +169,72 @@ test("loadEnv: thinking levels are optional; empty means unset; an unknown level
   assert.equal(set.GEMINI_THINKING_INVESTIGATE, "low");
   assert.equal(set.GEMINI_THINKING_ANSWER, "medium");
   assert.throws(() => loadEnv({ ...BASE, GEMINI_THINKING_ANSWER: "maximum" }), /GEMINI_THINKING_ANSWER/);
+});
+
+const RELAY_SECRET = "s".repeat(32);
+
+test("parseGeminiRelay: unset or blank means direct, with no warning (a lone secret too)", () => {
+  const noWarn = () => assert.fail("should not warn");
+  assert.equal(parseGeminiRelay(undefined, undefined, noWarn), null);
+  assert.equal(parseGeminiRelay("", RELAY_SECRET, noWarn), null);
+  assert.equal(parseGeminiRelay("   ", RELAY_SECRET, noWarn), null);
+});
+
+test("parseGeminiRelay: an https origin and a secret give the relay's fixed URL", () => {
+  const noWarn = () => assert.fail("should not warn");
+  assert.deepEqual(parseGeminiRelay("https://blunderprint.vercel.app", RELAY_SECRET, noWarn), {
+    url: "https://blunderprint.vercel.app/api/relay/gemini",
+    origin: "https://blunderprint.vercel.app",
+    secret: RELAY_SECRET,
+  });
+  assert.equal(parseGeminiRelay(" https://relay.example.com:8443 ", ` ${RELAY_SECRET} `, noWarn)!.url, "https://relay.example.com:8443/api/relay/gemini");
+});
+
+test("parseGeminiRelay: anything but a bare https origin warns and falls back to direct", () => {
+  const bad = [
+    "http://blunderprint.vercel.app",
+    "blunderprint.vercel.app",
+    "not a url",
+    "ftp://blunderprint.vercel.app",
+    "https://blunderprint.vercel.app/",
+    "https://blunderprint.vercel.app/api/relay/gemini",
+    "https://blunderprint.vercel.app/..",
+    "https://blunderprint.vercel.app?x=1",
+    "https://blunderprint.vercel.app#x",
+    "https://user:pass@blunderprint.vercel.app",
+    "https://blunderprint.vercel.app@evil.example",
+    "https://BLUNDERPRINT.vercel.app",
+    "https://blunderprint.vercel.app:443",
+    "https://blunderprint.vercel.app\\@evil.example",
+  ];
+  for (const raw of bad) {
+    const warnings: string[] = [];
+    assert.equal(parseGeminiRelay(raw, RELAY_SECRET, (msg) => warnings.push(msg)), null, raw);
+    assert.equal(warnings.length, 1, raw);
+    assert.match(warnings[0]!, /calling Gemini directly/);
+    assert.equal(warnings[0]!.includes(RELAY_SECRET), false);
+  }
+});
+
+test("parseGeminiRelay: a URL without a secret of 32+ characters warns and falls back to direct", () => {
+  for (const secret of [undefined, "", "   ", "x".repeat(31)]) {
+    const warnings: string[] = [];
+    assert.equal(parseGeminiRelay("https://blunderprint.vercel.app", secret, (msg) => warnings.push(msg)), null);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /GEMINI_RELAY_SECRET/);
+  }
+  // The warning never echoes the secret it found too short.
+  const warnings: string[] = [];
+  parseGeminiRelay("https://blunderprint.vercel.app", "short-relay-secret", (msg) => warnings.push(msg));
+  assert.equal(warnings[0]!.includes("short-relay-secret"), false);
+});
+
+test("loadEnv: geminiRelay is null by default and set from GEMINI_BASE_URL + GEMINI_RELAY_SECRET; a bad value never stops startup", () => {
+  assert.equal(loadEnv(BASE).geminiRelay, null);
+  const set = loadEnv({ ...BASE, GEMINI_BASE_URL: "https://blunderprint.vercel.app", GEMINI_RELAY_SECRET: RELAY_SECRET });
+  assert.equal(set.geminiRelay?.url, "https://blunderprint.vercel.app/api/relay/gemini");
+  assert.equal(loadEnv({ ...BASE, GEMINI_BASE_URL: "http://blunderprint.vercel.app", GEMINI_RELAY_SECRET: RELAY_SECRET }).geminiRelay, null);
+  assert.equal(loadEnv({ ...BASE, GEMINI_BASE_URL: "https://blunderprint.vercel.app" }).geminiRelay, null);
 });
 
 test("loadEnv: the out-of-credit scripted scenario is for local development only", () => {

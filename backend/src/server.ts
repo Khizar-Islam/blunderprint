@@ -36,6 +36,8 @@ if (env.isRender && env.TRUST_PROXY_HOPS === 0) {
 
 const { queue, handlers, coach, lanes } = createJobSystem(env);
 logger.info("coach_ready", { model: coach.modelName, available: coach.available, dailyBudget: env.AI_DAILY_CALL_BUDGET });
+// How Gemini is reached, once per start: through the relay (its origin; never the secret) or direct.
+logger.info("gemini_mode", env.geminiRelay ? { mode: "relay", detail: "Gemini via relay", relay: env.geminiRelay.origin } : { mode: "direct", detail: "Gemini direct" });
 
 // The Stage 6 guards: visitor hash (IP_HASH_SALT), per-visitor limits, flood guard, storage gate.
 const guards = guardsFromEnv(env);

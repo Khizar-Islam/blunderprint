@@ -37,7 +37,7 @@ console.log(
 const started = Date.now();
 const result = await runAgent({
   ctx: { playerId: player._id, platform, rules },
-  model: createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, timeoutMs: env.COACH_CALL_TIMEOUT_MS }),
+  model: createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, timeoutMs: env.COACH_CALL_TIMEOUT_MS, relay: env.geminiRelay }),
   pacer: createPacer({ rpm: env.GEMINI_RPM, tpm: env.GEMINI_TPM }),
   limits,
   // The same thinking levels the API would use (GEMINI_THINKING_*; unset = the model's default).

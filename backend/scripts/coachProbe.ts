@@ -41,12 +41,14 @@ const FAKE_RESULTS = {
   },
 };
 
-const model = createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: modelId, timeoutMs: env.COACH_CALL_TIMEOUT_MS });
+const model = createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: modelId, timeoutMs: env.COACH_CALL_TIMEOUT_MS, relay: env.geminiRelay });
 const input = [
   userInput(TASK_PROMPT),
   userInput(`(probe) Tool results from the investigation, as data:\n${JSON.stringify(FAKE_RESULTS)}`),
   userInput(FINAL_PROMPT),
 ];
+// With GEMINI_BASE_URL + GEMINI_RELAY_SECRET set, the probe goes through the relay like the API.
+console.log(env.geminiRelay ? `Gemini via relay (${env.geminiRelay.origin})` : "Gemini direct");
 console.log(`probe: ${modelId}, answer-shaped (no tools, report schema ${JSON.stringify(REPORT_JSON_SCHEMA).length} chars)`);
 const t0 = Date.now();
 try {

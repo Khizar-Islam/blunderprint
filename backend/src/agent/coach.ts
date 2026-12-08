@@ -63,7 +63,7 @@ type CoachEnv = Pick<
   | "COACH_MIN_ANALYSED_GAMES"
 > &
   Partial<
-    Pick<Env, "ASK_MAX_MODEL_CALLS" | "ASK_MAX_REPAIR_CALLS" | "ASK_MAX_REQUESTS" | "ASK_RUN_TIMEOUT_MS" | "GEMINI_THINKING_INVESTIGATE" | "GEMINI_THINKING_ANSWER">
+    Pick<Env, "ASK_MAX_MODEL_CALLS" | "ASK_MAX_REPAIR_CALLS" | "ASK_MAX_REQUESTS" | "ASK_RUN_TIMEOUT_MS" | "GEMINI_THINKING_INVESTIGATE" | "GEMINI_THINKING_ANSWER" | "geminiRelay">
   >;
 
 // The model can be passed in (tests); otherwise it comes from COACH_MODEL.
@@ -84,7 +84,7 @@ export function createCoachRuntime(
   const base: Model =
     given ??
     pair?.model ??
-    createGeminiModel({ apiKey: env.GEMINI_API_KEY ?? "", model: env.GEMINI_MODEL, timeoutMs: env.COACH_CALL_TIMEOUT_MS });
+    createGeminiModel({ apiKey: env.GEMINI_API_KEY ?? "", model: env.GEMINI_MODEL, timeoutMs: env.COACH_CALL_TIMEOUT_MS, relay: env.geminiRelay });
   const available = env.AI_ENABLED && hasModel;
   // The scripted model counts against its own scope, so local runs never use the real budget.
   const budget =
@@ -95,7 +95,7 @@ export function createCoachRuntime(
     givenFallback ??
     pair?.fallback ??
     (!given && !scripted && env.GEMINI_API_KEY && fallbackId && fallbackId !== "none" && fallbackId !== env.GEMINI_MODEL
-      ? createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: fallbackId, timeoutMs: env.COACH_CALL_TIMEOUT_MS })
+      ? createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: fallbackId, timeoutMs: env.COACH_CALL_TIMEOUT_MS, relay: env.geminiRelay })
       : undefined);
   // One gate for both models: the same account pays for them. It sits OUTSIDE the budget guard,
   // so a request held back for lack of credit doesn't use up the daily budget.

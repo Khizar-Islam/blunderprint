@@ -65,6 +65,7 @@ There is a **separate companion document**, `blunderprint-chat-companion.md`, fo
   ├─ Job worker loop (same process): import → extract → aggregate → report
   ├─ Importers: Chess.com PubAPI, Lichess API (serial, polite, retrying)
   ├─ Coach agent: Gemini (Interactions API) ↔ tools (read-only Mongo queries), own worker lane
+  │     (the Gemini calls can go through a relay on the Vercel site, US region: §13 "Gemini relay")
   └─ Guards: rate limits (per IP), AI budget, storage gate + eviction, error handler
             │
             ▼
@@ -165,6 +166,8 @@ blunderprint/
 │  │                          ribbon.ts, timeline.ts replay + SAN, winPercent.ts graph + accuracy,
 │  │                          filters.ts URL ⇄ filters, useSummary.ts + refetch.ts, plyParam.ts,
 │  │                          securityHeaders.ts (Stage 8: the site's headers + CSP, used by next.config.ts),
+│  │                          geminiRelay.ts (the Gemini relay, §13; its route is src/app/api/relay/gemini/route.ts,
+│  │                          the site's only server route; web/vercel.json pins the functions' region to iad1),
 │  │                          coach.ts button state + stat/facts text, checked.ts (where each figure on a pattern
 │  │                          card comes from, §12), runStream.ts + useRunStream.ts,
 │  │                          useCoachInfo.ts; Stage 7: useReveal.ts + stagger.ts, useIndicator.ts,
@@ -1012,6 +1015,16 @@ Render's free API sleeps after 15 minutes. The first request can take up to abou
   - **Decision (mine, 18 Nov 2026): `'unsafe-inline'` scripts, not nonces.** Next's inline scripts would need a nonce per request, and Next's docs say every page must then be dynamically rendered; the landing page would stop being a static file. So the policy doesn't stop an injected inline script; the README says so. The app renders no HTML from outside (its one `dangerouslySetInnerHTML` is a fixed one-line script of our own, the landing's entrance flag in `HeroWords.tsx`).
   - **A worker follows the policy sent with its OWN script,** so `/engine/*` must carry the same headers (it does: one rule for every path), and `'wasm-unsafe-eval'` + `connect-src 'self'` (the worker fetches its `.wasm`) are what the engine needs.
   - **Check: `node scripts/ui-csp.mjs [base] [--engine <platform>/<username>] [--selftest]`.** Collects `securitypolicyviolation` events and the CSP console messages of the page and its workers (it attaches to each worker before it runs). `--engine` needs a STORED, NON-demo player and stores ONE analysis result (it opens only the review page, so no import starts). Safe on live: it clicks only a pre-answered chip. `--selftest` must see one page violation (a connect to 127.0.0.1:9) and one worker violation (the worker script's policy swapped for `default-src 'none'` in the browser); Chrome ignores such a swap for a page's own policy.
+- **Gemini relay (built 8 Dec 2026; `web/src/lib/geminiRelay.ts`, route `web/src/app/api/relay/gemini/route.ts`; backend `config/env.ts` `parseGeminiRelay`, `agent/gemini.ts`).**
+  - **Why:** from some time after 1 Dec 2026 (last good `report_done` 1 Dec 15:47 UTC; failures 8 Dec) Google answered every Gemini call from Render (Singapore) with 400 "User location is not supported for the API use.", while the same model answered from my laptop. Singapore, the US and Pakistan are all on Google's available-regions list, and Google's docs don't say how the location is decided (read 8 Dec 2026), so the cause isn't known; the relay sends the call from Vercel's US region instead.
+  - **On when the backend has BOTH `GEMINI_BASE_URL` (the site's ORIGIN only, `https://host`: no path, no trailing slash) and `GEMINI_RELAY_SECRET` (≥ 32 characters; the same value on Vercel).** The backend appends the fixed path `/api/relay/gemini`. Anything wrong (not https, a path, a missing or short secret) warns `gemini_relay_invalid` and calls Google directly: it never stops startup. Startup logs `gemini_mode` once (`relay` + the origin, or `direct`), never the secret. **To turn the relay off: remove `GEMINI_BASE_URL` on Render.**
+  - **The relay:** POST only (405); no `GEMINI_RELAY_SECRET` in Vercel's env, or one under 32 characters → 503 `relay_not_configured`; `X-Relay-Secret` missing or wrong → 401 (both sides hashed, then `crypto.timingSafeEqual`). It forwards to ONE fixed URL (Google's `/v1beta/interactions`); nothing in the request can change it. Only the body, `x-goog-api-key`, `content-type` and `api-revision` go on; Google's status, body, content type and `Retry-After` come back unchanged, so 402 / 429 / 503 / 400 are handled exactly as on a direct call (tested side by side). Body cap 1 MB (413); Google gets 60 s (the backend's `COACH_CALL_TIMEOUT_MS`), the route's `maxDuration` is 70 s (Vercel Hobby allows 300, read 8 Dec 2026); a network failure or timeout is the relay's own 502. One log line per call: status, ms, region. Never the body, the key or the secret. No call streams, so both bodies are buffered.
+  - **The `X-Relay` marker:** `google` = Google's answer passed on; `relay` = the relay's own answer (its 502 gets the usual one retry; a refusal such as 401 or `relay_not_configured` is our configuration → `coach_config`); **no marker = Vercel's platform answered, not our route** (a paused deployment is a 503, a platform timeout a 504) and is never read as Google's status: it is a `server` error with one retry, not an overload that switches the run to the fallback.
+  - **The key now passes through Vercel** on every call (in a header, never stored or logged there); typed questions do too.
+  - **Region:** `web/vercel.json` `"regions": ["iad1"]`. Not `preferredRegion` in the route: Next 16.4 deprecates it. The relay logs `VERCEL_REGION` on every call.
+  - **`server-only` is imported by the ROUTE file, not the lib:** the package throws when loaded outside Next's server build, which is how `node:test` loads the lib. Every importer of `geminiRelay.ts` other than its test must be server code.
+  - **Not tried against live as of 8 Dec 2026** (tests use a fake fetch): whether Google accepts calls from Vercel's `iad1` addresses. `npm run coach:probe` with the two variables set in the process env goes through the relay and prints "Gemini via relay".
+  - The site's security headers (`/:path*`) are also on the relay's answers; a server-side `fetch` ignores them.
 - **Outbound politeness:** the global serial queues for Chess.com and Lichess, the User-Agent with contact, backoff, and timeouts on every fetch.
 - **Logs:** structured one-line JSON logs with a request ID, the job ID and timings. `/api/health` reports the queue depth. **Conventions (Stage 8 chunk A, `lib/logger.ts`):**
   - `msg` is a fixed snake_case event name (`job_started`, `report_done`, `ask_done`, `coach_model_error`, `fetch_retry`, `limit_refused`); values are always fields, never part of the name. `error` is the error's message (`errorMessage`), `stack` only for unexpected errors. A field named `level`, `time` or `msg` is dropped.
@@ -1041,6 +1054,8 @@ MONGODB_URI=            # Atlas connection string (app user, readWrite on the ap
 GEMINI_API_KEY=
 GEMINI_MODEL=           # gemini-3.5-flash-lite (dev + free demo); gemini-3.8-flash from Stage 8
 GEMINI_FALLBACK_MODEL=  # gemini-3.1-flash-lite by default ("none" = off): used after 2 overloaded responses in a row
+GEMINI_BASE_URL=        # optional: the Vercel site's origin (https://host only) = Gemini calls go through the relay (§13)
+GEMINI_RELAY_SECRET=    # required with it: ≥ 32 random chars, the same value as on Vercel; unset or invalid = direct
 GEMINI_THINKING_INVESTIGATE=  # Stage 8 chunk H: thinking level of the MAIN model's tool-calling calls + repair round
 GEMINI_THINKING_ANSWER=       # ... and of its answer call. minimal|low|medium|high|xhigh; unset = send nothing (today: unset)
 AI_ENABLED=true
@@ -1067,7 +1082,7 @@ LIMIT_ASKS_PER_HOUR=6 LIMIT_ASKS_PER_DAY=20 COACH_QUEUE_MAX=5               # St
 ASK_MAX_MODEL_CALLS=6 ASK_MAX_REPAIR_CALLS=1 ASK_MAX_REQUESTS=10 ASK_RUN_TIMEOUT_MS=120000
 PORT=5000
 ```
-**web/.env.local**: `NEXT_PUBLIC_API_URL=`
+**web/.env.local**: `NEXT_PUBLIC_API_URL=`; on Vercel also the server-only `GEMINI_RELAY_SECRET=` (the relay's secret, §13; never a `NEXT_PUBLIC_` variable)
 
 ---
 
@@ -1114,6 +1129,7 @@ Deploy at the end of **Stage 0** and keep deploying after every stage. That way,
 - **Local dev and the shared Atlas DB:** a local API with `COACH_MODEL=scripted` writes reports under model `scripted` and counts its budget under `dev:scripted`, and its coach lane only claims `scripted` report jobs, so it never touches the live coach's reports, budget or jobs.
 - **`/api/health` `version` never changes** (it's package.json's 0.1.0). The deploy is `commit`: the first 7 characters of `RENDER_GIT_COMMIT`, which Render sets at build time AND runtime ("The commit SHA for a service or deploy", render.com/docs/environment-variables, checked 12 Nov 2026); `"dev"` when unset.
 - **Known quirk: "resting" for reports while questions still work.** GET /report's `ai.canStart` compares the budget with one worst-case REPORT (`COACH_MAX_REQUESTS`, 16), but POST /ask only needs `ASK_MAX_REQUESTS` (10). With 10-15 calls left the coach button says the coach is resting while the question box still sends. Correct on both sides, just inconsistent to look at; the question box isn't disabled by the budget (a refused question shows "The coach is resting").
+- **Google refuses Gemini calls from Render's Singapore addresses** (400 "User location is not supported for the API use.", first seen 8 Dec 2026; a 400 is `bad_request`, so the visitor sees `coach_config`). The fix is the relay on Vercel (§13 "Gemini relay"). Setting it up, in this order: `GEMINI_RELAY_SECRET` on Vercel and a redeploy (a server env var is read by the new deployment only); `npm run coach:probe` locally with `GEMINI_BASE_URL` and `GEMINI_RELAY_SECRET` set in the process env; then the same two on Render. Off again: remove `GEMINI_BASE_URL` on Render. If the site's address changes, `GEMINI_BASE_URL` must change with it. A cached report or answer never needed Gemini and was served throughout.
 - **Thought steps and the fallback model (unknown, Stage 8 chunk H):** the loop sends every model step back as it came, thought signatures included. After an overload switch the FALLBACK model therefore receives thought steps the main model wrote. Never seen failing (flash-lite barely thinks), but not verified with `gemini-3.8-flash` → `gemini-3.1-flash-lite`: check it in H2 (§10); if Google rejects it (a 400 → `coach_config`), strip thought steps on the switch.
 - **A `FEATURES_VERSION` bump hides the live data from local scripts until the deploy has re-extracted it:** `npm run ask` and `coach:cli` on the new code count only games with the new features version, so against live they see "0 analysed" (1 Dec 2026). Never "fix" that by extracting locally into the live database: the live API would extract everything back to its own version.
 - **A prompt bump makes every stored report and answer stale** (chunk H1's v7 and H1.1's v8 did; the H2 model change will again): the demo report shows "an updated coach is available" until my Refresh click, and the demo chips are unanswered unless `demo:answers` was run for the new version BEFORE the push (the H1 order).

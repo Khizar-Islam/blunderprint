@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { jsonResponse, recordingFetch } from "../../scripts/fakeFetch.js";
+import type { AiBudget } from "./budget.js";
+import { createCoachRuntime } from "./coach.js";
 import { createGeminiModel, INTERACTIONS_URL, isOutOfCredit, retryAfterMs } from "./gemini.js";
 import { ModelError, userInput, type ModelRequest } from "./model.js";
 
@@ -171,5 +173,188 @@ describe("gemini client", () => {
     const reason = new Error("shutting down");
     controller.abort(reason);
     assert.equal(await pending.catch((e: unknown) => e), reason);
+  });
+});
+
+// The relay (web/src/lib/geminiRelay.ts): the same call, posted to our own route, which marks
+// every answer it writes with X-Relay.
+const RELAY = { url: "https://blunderprint.vercel.app/api/relay/gemini", secret: "relay-secret-never-printed-0123456789abcdef" };
+const viaGoogle = (body: unknown, init: ResponseInit = {}) => jsonResponse(body, { ...init, headers: { "x-relay": "google", ...init.headers } });
+const fromRelay = (status: number, code: string) => jsonResponse({ error: "fixed", code }, { status, headers: { "x-relay": "relay" } });
+
+async function relayFailure(respond: () => Response | Promise<Response>): Promise<ModelError> {
+  const { fetch } = recordingFetch(respond);
+  const model = createGeminiModel({ apiKey: KEY, model: "gemini-3.5-flash-lite", timeoutMs: 5_000, relay: RELAY, fetch });
+  const err = await model.call(request()).then(
+    () => assert.fail("expected an error"),
+    (e: unknown) => e,
+  );
+  assert.ok(err instanceof ModelError, String(err));
+  assert.doesNotMatch(err.message, new RegExp(KEY), "the key never appears in an error");
+  assert.equal(err.message.includes(RELAY.secret), false, "the relay's secret never appears in an error");
+  return err;
+}
+
+describe("gemini client through the relay", () => {
+  it("no relay (unset or null): the call goes straight to Google with no relay header", async () => {
+    for (const relay of [undefined, null]) {
+      const { fetch, calls } = recordingFetch(() => jsonResponse(OK));
+      await createGeminiModel({ apiKey: KEY, model: "m", timeoutMs: 5_000, relay, fetch }).call(request());
+      assert.equal(calls[0]!.url, INTERACTIONS_URL);
+      assert.deepEqual(Object.keys(calls[0]!.headers).sort(), ["api-revision", "content-type", "x-goog-api-key"]);
+    }
+  });
+
+  it("direct mode is exactly the request from before the relay: URL, method, headers and body", async () => {
+    // Written out in full, not compared with another call, so a change to the direct request
+    // (the URL, a header, the pinned API revision, a body field) fails here.
+    const { fetch, calls } = recordingFetch(() => jsonResponse(OK));
+    await createGeminiModel({ apiKey: KEY, model: "gemini-3.5-flash-lite", timeoutMs: 5_000, fetch }).call(request({ thinking: "low" }));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.url, "https://generativelanguage.googleapis.com/v1beta/interactions");
+    assert.equal(calls[0]!.method, "POST");
+    assert.deepEqual(calls[0]!.headers, { "x-goog-api-key": KEY, "content-type": "application/json", "api-revision": "2026-05-20" });
+    assert.deepEqual(JSON.parse(calls[0]!.body!), {
+      model: "gemini-3.5-flash-lite",
+      store: false,
+      system_instruction: "be a coach",
+      input: [{ type: "user_input", content: [{ type: "text", text: "go" }] }],
+      tools: [{ type: "function", name: "get_player_profile", description: "d", parameters: { type: "object", properties: {} } }],
+      response_format: { type: "text", mime_type: "application/json", schema: { type: "object" } },
+      generation_config: { thinking_level: "low" },
+    });
+  });
+
+  it("with a relay: the same request goes to the relay's URL with X-Relay-Secret", async () => {
+    const direct = recordingFetch(() => jsonResponse(OK));
+    await createGeminiModel({ apiKey: KEY, model: "gemini-3.5-flash-lite", timeoutMs: 5_000, fetch: direct.fetch }).call(request());
+    const relayed = recordingFetch(() => viaGoogle(OK));
+    const res = await createGeminiModel({ apiKey: KEY, model: "gemini-3.5-flash-lite", timeoutMs: 5_000, relay: RELAY, fetch: relayed.fetch }).call(request());
+
+    assert.equal(relayed.calls.length, 1);
+    assert.equal(relayed.calls[0]!.url, RELAY.url);
+    assert.equal(relayed.calls[0]!.method, "POST");
+    assert.deepEqual(relayed.calls[0]!.headers, { ...direct.calls[0]!.headers, "x-relay-secret": RELAY.secret });
+    assert.equal(relayed.calls[0]!.body, direct.calls[0]!.body, "the body is the direct call's, byte for byte");
+    assert.equal(relayed.calls[0]!.body!.includes(RELAY.secret), false, "the secret goes in a header only");
+    assert.equal(res.status, "requires_action");
+    assert.deepEqual(res.usage, { input: 76, output: 18, thought: 0, total: 94 });
+  });
+
+  it("Google's errors map exactly as on a direct call: 402, 429, 503, 400, 403, 500", async () => {
+    const errors: [number, string, string][] = [
+      [402, "FAILED_PRECONDITION", "Payment required"],
+      [429, "RESOURCE_EXHAUSTED", "Your prepayment credits are depleted. Add credits in AI Studio."],
+      [429, "RESOURCE_EXHAUSTED", "You exceeded your current quota, please check your plan and billing details."],
+      [503, "UNAVAILABLE", "This model is currently experiencing high demand."],
+      [500, "UNAVAILABLE", "The service is overloaded"],
+      [500, "INTERNAL", "internal"],
+      [400, "FAILED_PRECONDITION", "User location is not supported for the API use."],
+      [403, "PERMISSION_DENIED", "API key not valid"],
+    ];
+    const kinds: string[] = [];
+    for (const [status, name, message] of errors) {
+      const body = errorBody(status, name, message, [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "23s" }]);
+      const direct = await failure(() => jsonResponse(body, { status }));
+      const relayed = await relayFailure(() => viaGoogle(body, { status }));
+      assert.equal(relayed.kind, direct.kind, message);
+      assert.equal(relayed.message, direct.message);
+      assert.deepEqual(relayed.details, direct.details);
+      kinds.push(relayed.kind);
+    }
+    assert.deepEqual(kinds, ["out_of_credit", "out_of_credit", "rate_limited", "overloaded", "overloaded", "server", "bad_request", "auth"]);
+  });
+
+  it("the Retry-After header of a 429 still counts through the relay", async () => {
+    const err = await relayFailure(() => viaGoogle(errorBody(429, "RESOURCE_EXHAUSTED", "Quota exceeded"), { status: 429, headers: { "retry-after": "7" } }));
+    assert.equal(err.kind, "rate_limited");
+    assert.equal(err.details.retryAfterMs, 7_000);
+  });
+
+  it("an answer without the relay's marker is the platform's, never Google's status", async () => {
+    // A paused deployment (503) must not look like an overloaded model, a platform 402 or 429
+    // must not look like Google's, and an unmarked 200 is not a model answer.
+    for (const status of [503, 504, 402, 429, 404, 200]) {
+      const err = await relayFailure(() => new Response("<html>platform page</html>", { status }));
+      assert.equal(err.kind, "server", String(status));
+      assert.equal(err.details.status, status);
+      assert.match(err.message, /without the relay's marker/);
+    }
+    const marked = await relayFailure(() => jsonResponse(OK, { headers: { "x-relay": "1" } }));
+    assert.equal(marked.kind, "server", "an unknown marker value counts as no marker");
+  });
+
+  it("the relay's own answers: upstream down is worth a retry, a refusal is our configuration", async () => {
+    const down = await relayFailure(() => fromRelay(502, "upstream_failed"));
+    assert.equal(down.kind, "server");
+    assert.equal(down.message, "Gemini relay 502: upstream_failed");
+    // A wrong secret, an unconfigured relay (a 503 that is NOT an overload), a body over its cap.
+    const refusals: [number, string][] = [
+      [401, "unauthorized"],
+      [503, "relay_not_configured"],
+      [413, "body_too_large"],
+      [405, "method_not_allowed"],
+    ];
+    for (const [status, code] of refusals) {
+      const err = await relayFailure(() => fromRelay(status, code));
+      assert.equal(err.kind, "auth", code);
+      assert.equal(err.details.status, status);
+      assert.equal(err.message, `Gemini relay ${status}: ${code}`);
+    }
+  });
+
+  it("a network failure or a timeout on the way to the relay is the usual network / timeout error", async () => {
+    assert.equal((await relayFailure(() => Promise.reject(new TypeError("fetch failed")))).kind, "network");
+    const model = createGeminiModel({ apiKey: KEY, model: "m", timeoutMs: 20, relay: RELAY, fetch: hangUntilAborted });
+    const err = await model.call(request()).catch((e: unknown) => e);
+    assert.ok(err instanceof ModelError);
+    assert.equal(err.kind, "timeout");
+  });
+
+  it("the coach runtime sends the main model AND the fallback through the relay", async (t) => {
+    const urls: string[] = [];
+    const secrets: (string | undefined)[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      urls.push(url);
+      secrets.push((init.headers as Record<string, string>)["x-relay-secret"]);
+      return viaGoogle(OK);
+    });
+    const env = {
+      AI_ENABLED: true,
+      AI_DAILY_CALL_BUDGET: 400,
+      GEMINI_API_KEY: KEY,
+      GEMINI_MODEL: "main-model",
+      GEMINI_FALLBACK_MODEL: "fallback-model",
+      GEMINI_RPM: 600_000,
+      GEMINI_TPM: 1_000_000_000,
+      COACH_MODEL: "gemini" as const,
+      COACH_SCRIPTED_SCENARIO: "ok" as const,
+      COACH_MAX_MODEL_CALLS: 10,
+      COACH_MAX_REPAIR_CALLS: 2,
+      COACH_MAX_REQUESTS: 16,
+      COACH_MAX_TOKENS: 120_000,
+      COACH_CALL_TIMEOUT_MS: 10_000,
+      COACH_RUN_TIMEOUT_MS: 20_000,
+      COACH_MIN_BASELINE_GAP: 0.15,
+      COACH_MIN_CANDIDATE_GAMES: 5,
+      COACH_MIN_CANDIDATE_MOVES: 100,
+      COACH_MIN_ANALYSED_GAMES: 10,
+    };
+    // A budget that always has room: this test is about where the request goes.
+    const budget = { reserve: async () => undefined } as unknown as AiBudget;
+
+    const relayed = createCoachRuntime({ ...env, geminiRelay: { ...RELAY, origin: "https://blunderprint.vercel.app" } }, { budget });
+    await relayed.model.call(request());
+    await relayed.fallback!.call(request());
+    assert.deepEqual(urls, [RELAY.url, RELAY.url]);
+    assert.deepEqual(secrets, [RELAY.secret, RELAY.secret]);
+
+    urls.length = 0;
+    secrets.length = 0;
+    const direct = createCoachRuntime({ ...env, geminiRelay: null }, { budget });
+    await direct.model.call(request());
+    await direct.fallback!.call(request());
+    assert.deepEqual(urls, [INTERACTIONS_URL, INTERACTIONS_URL]);
+    assert.deepEqual(secrets, [undefined, undefined]);
   });
 });

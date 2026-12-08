@@ -64,6 +64,57 @@ export function parseDemoPlayers(raw: string | undefined): string[] {
   return [...new Set(keys)];
 }
 
+// The Gemini relay (web/src/lib/geminiRelay.ts): Google refuses calls from Render's Singapore
+// addresses ("User location is not supported for the API use", since early Dec 2026), so the
+// calls can go through a small relay on the Vercel site instead.
+//   GEMINI_BASE_URL       the relay's ORIGIN only, e.g. https://blunderprint.vercel.app
+//   GEMINI_RELAY_SECRET   the shared secret (≥ 32 characters), sent as X-Relay-Secret
+// Unset = the calls go straight to Google, as before. A config mistake never stops startup and
+// never half-works: it warns and falls back to direct. The path is fixed here, so the variable
+// can't point the key at an arbitrary URL path.
+export const GEMINI_RELAY_PATH = "/api/relay/gemini";
+export const MIN_RELAY_SECRET_LENGTH = 32;
+
+export interface GeminiRelay {
+  // The full URL the calls are posted to.
+  url: string;
+  // The relay's origin: safe to log.
+  origin: string;
+  secret: string;
+}
+
+export function parseGeminiRelay(
+  rawUrl: string | undefined,
+  rawSecret: string | undefined,
+  warn: (msg: string) => void = (msg) => logger.warn("gemini_relay_invalid", { detail: msg }),
+): GeminiRelay | null {
+  const value = rawUrl?.trim() ?? "";
+  if (value === "") return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    warn("GEMINI_BASE_URL is not a URL; calling Gemini directly");
+    return null;
+  }
+  if (url.protocol !== "https:") {
+    warn("GEMINI_BASE_URL must be https; calling Gemini directly");
+    return null;
+  }
+  // Exactly an origin: no path, query, fragment, credentials or trailing slash. Comparing with
+  // the parsed origin also refuses anything the URL parser would quietly rewrite.
+  if (value !== url.origin) {
+    warn("GEMINI_BASE_URL must be an origin only (https://host, no path or trailing slash); calling Gemini directly");
+    return null;
+  }
+  const secret = rawSecret?.trim() ?? "";
+  if (secret.length < MIN_RELAY_SECRET_LENGTH) {
+    warn(`GEMINI_BASE_URL is set but GEMINI_RELAY_SECRET is missing or under ${MIN_RELAY_SECRET_LENGTH} characters; calling Gemini directly`);
+    return null;
+  }
+  return { url: `${url.origin}${GEMINI_RELAY_PATH}`, origin: url.origin, secret };
+}
+
 // A thinking level, or nothing: an empty value in .env means "not set".
 const thinkingLevel = z.preprocess((v) => (v === "" ? undefined : v), z.enum(THINKING_LEVELS).optional());
 
@@ -181,6 +232,8 @@ export type Env = z.infer<typeof envSchema> & {
   // DEMO_PLAYERS as "platform:usernamelower" keys (parseDemoPlayers).
   demoPlayers: string[];
   isRender: boolean;
+  // GEMINI_BASE_URL + GEMINI_RELAY_SECRET (parseGeminiRelay); null = Gemini is called directly.
+  geminiRelay: GeminiRelay | null;
 };
 
 // Treat empty strings as "not set", so a blank line in .env falls back to the default.
@@ -233,5 +286,6 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     corsOrigins: [...FIXED_CORS_ORIGINS, ...parseCorsOrigins(cleaned.CORS_ORIGINS)],
     demoPlayers: parseDemoPlayers(cleaned.DEMO_PLAYERS),
     isRender: cleaned.RENDER === "true",
+    geminiRelay: parseGeminiRelay(cleaned.GEMINI_BASE_URL, cleaned.GEMINI_RELAY_SECRET),
   };
 }

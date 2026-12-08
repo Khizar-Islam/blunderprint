@@ -15,11 +15,38 @@ const API_REVISION = "2026-05-20";
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
+// The relay (web/src/lib/geminiRelay.ts, config/env.ts parseGeminiRelay): the same request,
+// posted to our own route on Vercel, which passes it to INTERACTIONS_URL from a US region and
+// hands Google's answer back unchanged. Every answer the relay writes carries X-Relay:
+//   "google"  Google's own status and body, passed on: handled below exactly like a direct call
+//   "relay"   the relay's own refusal or failure (wrong secret, not configured, upstream down)
+//   absent    the hosting platform answered instead of our route (a paused deployment is a 503,
+//             a platform timeout a 504): never read as Google's status, or a paused site would
+//             look like an overloaded model and switch the run to the fallback.
+export interface GeminiRelayOptions {
+  url: string;
+  secret: string;
+}
+
 export interface GeminiOptions {
   apiKey: string;
   model: string;
   timeoutMs: number;
+  // Unset or null: the call goes straight to Google.
+  relay?: GeminiRelayOptions | null;
   fetch?: FetchLike;
+}
+
+// An answer that isn't Google's, as a model error. The relay could not reach Google (502), or
+// the platform answered: worth the usual single retry. Anything else is our own configuration
+// (the secret, the relay's env) and trying again won't help.
+function relayFailure(status: number, marker: string | null, json: unknown): ModelError {
+  if (marker !== "relay") {
+    return new ModelError("server", `Gemini relay: HTTP ${status} without the relay's marker (the hosting platform answered, not the relay)`, { status });
+  }
+  const code = (json as { code?: unknown } | undefined)?.code;
+  const message = `Gemini relay ${status}: ${typeof code === "string" ? code.slice(0, 60) : "no code"}`;
+  return new ModelError(status === 502 ? "server" : "auth", message, { status });
 }
 
 interface ApiErrorBody {
@@ -59,7 +86,7 @@ export function isOutOfCredit(status: number, body: ApiErrorBody | undefined): b
   return /prepay(?:ment)?\s+credits?|credits?\s+(?:are|is|have\s+been)\s+depleted/i.test(body?.error?.message ?? "");
 }
 
-export function createGeminiModel({ apiKey, model, timeoutMs, fetch = globalThis.fetch }: GeminiOptions): Model {
+export function createGeminiModel({ apiKey, model, timeoutMs, relay, fetch = globalThis.fetch }: GeminiOptions): Model {
   return {
     name: model,
     async call(request: ModelRequest): Promise<ModelResponse> {
@@ -79,9 +106,14 @@ export function createGeminiModel({ apiKey, model, timeoutMs, fetch = globalThis
       const timeout = AbortSignal.timeout(timeoutMs);
       let res: Response;
       try {
-        res = await fetch(INTERACTIONS_URL, {
+        res = await fetch(relay ? relay.url : INTERACTIONS_URL, {
           method: "POST",
-          headers: { "x-goog-api-key": apiKey, "content-type": "application/json", "api-revision": API_REVISION },
+          headers: {
+            "x-goog-api-key": apiKey,
+            "content-type": "application/json",
+            "api-revision": API_REVISION,
+            ...(relay ? { "x-relay-secret": relay.secret } : {}),
+          },
           body: JSON.stringify(body),
           signal: AbortSignal.any([request.signal, timeout]),
         });
@@ -97,6 +129,13 @@ export function createGeminiModel({ apiKey, model, timeoutMs, fetch = globalThis
         json = text ? JSON.parse(text) : undefined;
       } catch {
         json = undefined;
+      }
+
+      // Through the relay, only an answer marked as Google's is read as Google's (success too:
+      // an unmarked 200 would be some other page, not a model answer).
+      if (relay) {
+        const marker = res.headers.get("x-relay");
+        if (marker !== "google") throw relayFailure(res.status, marker, json);
       }
 
       if (!res.ok) {

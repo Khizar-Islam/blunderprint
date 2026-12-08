@@ -69,6 +69,7 @@ For the first 8 moves of a game, a panel beside the board shows what players of 
   ├─ Job worker loop (same process): import → extract → report / ask
   ├─ Importers: Chess.com PubAPI, Lichess API (serial, polite, retrying)
   ├─ Coach agent: Gemini ↔ read-only MongoDB tools, on its own worker lane
+  │     (Gemini calls can go through a small relay on the Vercel site, in a US region)
   └─ Guards: per-visitor limits, daily AI budget, storage gate, error handler
             │
             ▼
@@ -385,7 +386,7 @@ All passing on 2 Dec 2026. Line coverage of the source files the tests load (tes
 ## Privacy
 
 - The games are public data from Chess.com and Lichess. There are no accounts.
-- Questions typed into "Ask the coach" are sent to Google's Gemini on its free tier, where Google may use them to improve its models. The page says so next to the box.
+- Questions typed into "Ask the coach" are sent to Google's Gemini on its free tier, where Google may use them to improve its models. The page says so next to the box. When the relay is on, they pass through the site's own relay on Vercel on the way; it forwards them and logs only a status and a duration.
 - Visitors are counted for the limits by a salted hash of their IP address. The address itself is never stored or logged, and neither are the questions' secret tokens.
 
 ## Licence
